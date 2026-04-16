@@ -1,0 +1,707 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Chronicles of the Realm</title>
+<style>
+* { margin:0; padding:0; box-sizing:border-box; }
+body { background:#000; display:flex; justify-content:center; align-items:center; height:100vh; overflow:hidden; }
+canvas { image-rendering:pixelated; image-rendering:crisp-edges; display:block; cursor:crosshair; }
+</style>
+</head>
+<body>
+<canvas id="game" width="800" height="600"></canvas>
+<script>
+'use strict';
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+ctx.imageSmoothingEnabled = false;
+const W=800,H=600,TILE=48,MCOLS=25,MROWS=20;
+const GS={MENU:0,PLAY:1,DIALOG:2,INV:3,SHOP:4};
+let gs=GS.MENU;
+
+// ── INPUT ─────────────────────────────────────────────────────
+const keys={}, kjp={}, mouse={x:0,y:0,clicked:false};
+document.addEventListener('keydown',e=>{
+  if(!e.repeat) kjp[e.key.toLowerCase()]=true;
+  keys[e.key.toLowerCase()]=true;
+  if(['arrowup','arrowdown','arrowleft','arrowright',' '].includes(e.key.toLowerCase())) e.preventDefault();
+});
+document.addEventListener('keyup',e=>{ keys[e.key.toLowerCase()]=false; });
+canvas.addEventListener('mousemove',e=>{
+  const r=canvas.getBoundingClientRect();
+  mouse.x=(e.clientX-r.left)*(W/r.width);
+  mouse.y=(e.clientY-r.top)*(H/r.height);
+});
+canvas.addEventListener('mousedown',()=>{ mouse.clicked=true; });
+
+// ── ITEMS ─────────────────────────────────────────────────────
+const ITEMS={
+  health_potion:{id:'health_potion',name:'Health Potion',desc:'Restores 30 HP',type:'consumable',buyPrice:15,sellPrice:7,effect:{hp:30},color:'#e03333'},
+  bread:        {id:'bread',name:'Bread',desc:'Restores 10 HP',type:'consumable',buyPrice:5,sellPrice:2,effect:{hp:10},color:'#c8a030'},
+  iron_sword:   {id:'iron_sword',name:'Iron Sword',desc:'+5 Attack',type:'weapon',buyPrice:50,sellPrice:25,stat:{atk:5},color:'#b0b0b0'},
+  steel_sword:  {id:'steel_sword',name:'Steel Sword',desc:'+12 Attack',type:'weapon',buyPrice:120,sellPrice:60,stat:{atk:12},color:'#88aadd'},
+  leather_armor:{id:'leather_armor',name:'Leather Armor',desc:'+3 Defense',type:'armor',buyPrice:40,sellPrice:20,stat:{def:3},color:'#8b6010'},
+  chain_mail:   {id:'chain_mail',name:'Chain Mail',desc:'+8 Defense',type:'armor',buyPrice:100,sellPrice:50,stat:{def:8},color:'#708090'},
+  w_shield:     {id:'w_shield',name:'Wooden Shield',desc:'+2 Defense',type:'shield',buyPrice:30,sellPrice:15,stat:{def:2},color:'#7a4010'},
+};
+
+// ── TILEMAP ───────────────────────────────────────────────────
+const T={GRASS:0,PATH:1,WATER:2,TREE:3,WALL:4,FLOOR:5,DOOR:6,FENCE:7};
+const SOLID=new Set([T.TREE,T.WALL,T.WATER,T.FENCE]);
+const MAP=[
+  [3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3],
+  [3,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,3],
+  [3,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,4,4,4,4,4,0,0,3],
+  [3,0,0,4,4,4,4,4,0,0,0,0,0,1,0,0,0,4,5,5,5,6,0,0,3],
+  [3,0,0,4,5,5,5,6,0,0,0,0,0,1,0,0,0,4,5,5,5,4,0,0,3],
+  [3,0,0,4,5,5,5,4,0,0,0,0,0,1,0,0,0,4,5,5,5,4,0,0,3],
+  [3,0,0,4,5,5,5,4,0,0,0,0,0,1,0,0,0,4,4,4,4,4,0,0,3],
+  [3,0,0,4,4,4,4,4,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,3],
+  [3,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,3],
+  [3,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,3],
+  [3,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,3],
+  [3,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,3],
+  [3,0,0,0,0,7,7,7,7,7,0,0,0,1,0,0,0,0,0,0,0,0,0,0,3],
+  [3,0,0,0,0,7,0,0,0,7,0,0,0,1,0,0,0,0,0,0,0,0,0,0,3],
+  [3,0,0,0,0,7,0,0,0,7,0,0,0,1,0,0,0,0,2,2,2,0,0,0,3],
+  [3,0,0,0,0,7,7,7,7,7,0,0,0,1,0,0,0,0,2,2,2,0,0,0,3],
+  [3,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,3],
+  [3,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,3],
+  [3,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,3],
+  [3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3],
+];
+
+function drawTile(type,x,y){
+  switch(type){
+    case T.GRASS:
+      ctx.fillStyle='#3a7d44'; ctx.fillRect(x,y,TILE,TILE);
+      ctx.fillStyle='#2d6035';
+      for(let i=0;i<4;i++){ ctx.fillRect(x+((x/8+i*13)%42),y+((y/8+i*17)%42),2,2); }
+      break;
+    case T.PATH:
+      ctx.fillStyle='#c4a86a'; ctx.fillRect(x,y,TILE,TILE);
+      ctx.fillStyle='#b08a50';
+      ctx.fillRect(x,y,TILE,2); ctx.fillRect(x,y,2,TILE);
+      break;
+    case T.WATER:
+      ctx.fillStyle='#1a6aaa'; ctx.fillRect(x,y,TILE,TILE);
+      ctx.fillStyle='#2080cc';
+      ctx.fillRect(x+4,y+10,TILE-8,4);
+      ctx.fillRect(x+4,y+28,TILE-8,4);
+      break;
+    case T.TREE:
+      ctx.fillStyle='#1a4a14'; ctx.fillRect(x,y,TILE,TILE);
+      ctx.fillStyle='#5a3010'; ctx.fillRect(x+18,y+30,12,18);
+      ctx.fillStyle='#1d5c20'; ctx.fillRect(x+4,y+18,40,18);
+      ctx.fillStyle='#268030'; ctx.fillRect(x+8,y+8,32,14);
+      ctx.fillStyle='#30a040'; ctx.fillRect(x+14,y+0,20,12);
+      break;
+    case T.WALL:
+      ctx.fillStyle='#8b7355'; ctx.fillRect(x,y,TILE,TILE);
+      ctx.fillStyle='#6a5535';
+      for(let r=0;r<4;r++){
+        ctx.fillRect(x,y+r*12,TILE,2);
+        ctx.fillRect(x+(r%2===0?24:12),y+r*12,2,12);
+      }
+      break;
+    case T.FLOOR:
+      ctx.fillStyle='#d4c4a0'; ctx.fillRect(x,y,TILE,TILE);
+      ctx.fillStyle='#b8a880';
+      ctx.fillRect(x,y,TILE,2); ctx.fillRect(x,y,2,TILE);
+      ctx.fillRect(x+24,y,2,TILE); ctx.fillRect(x,y+24,TILE,2);
+      break;
+    case T.DOOR:
+      ctx.fillStyle='#8b4513'; ctx.fillRect(x,y,TILE,TILE);
+      ctx.fillStyle='#a0623a'; ctx.fillRect(x+4,y+4,TILE-8,TILE);
+      ctx.fillStyle='#daa520'; ctx.fillRect(x+32,y+22,4,4);
+      break;
+    case T.FENCE:
+      ctx.fillStyle='#3a7d44'; ctx.fillRect(x,y,TILE,TILE);
+      ctx.fillStyle='#8b6010';
+      ctx.fillRect(x+10,y+6,4,TILE-6); ctx.fillRect(x+34,y+6,4,TILE-6);
+      ctx.fillRect(x+2,y+12,TILE-4,5); ctx.fillRect(x+2,y+28,TILE-4,5);
+      break;
+    default:
+      ctx.fillStyle='#3a7d44'; ctx.fillRect(x,y,TILE,TILE);
+  }
+}
+
+// ── SPRITES ───────────────────────────────────────────────────
+function drawPlayer(x,y,dir,frame,equipped){
+  const bob=(frame===1||frame===3)?-1:0;
+  let ll=0,rl=0;
+  if(frame===1){ll=-3;rl=3;} if(frame===3){ll=3;rl=-3;}
+  const ac=equipped.armor==='chain_mail'?'#708090':equipped.armor==='leather_armor'?'#8b6010':'#4a7a9a';
+  const ad=equipped.armor==='chain_mail'?'#506070':equipped.armor==='leather_armor'?'#5a4008':'#2a5a7a';
+  const sc=equipped.weapon==='steel_sword'?'#88aadd':'#c0c0c0';
+  ctx.save(); ctx.translate(x,y+bob);
+  // shadow
+  ctx.fillStyle='rgba(0,0,0,0.22)'; ctx.beginPath();
+  ctx.ellipse(16,46,13,5,0,0,Math.PI*2); ctx.fill();
+
+  if(dir==='down'||dir==='up'){
+    // legs
+    ctx.fillStyle='#1a1a2e'; ctx.fillRect(7,29+ll,8,13); ctx.fillRect(17,29+rl,8,13);
+    ctx.fillStyle='#251008'; ctx.fillRect(6,40+ll,10,6); ctx.fillRect(16,40+rl,10,6);
+    // body
+    ctx.fillStyle=ac; ctx.fillRect(6,15,20,15);
+    ctx.fillStyle=ad; ctx.fillRect(6,15,20,3); ctx.fillRect(6,27,20,3);
+    if(dir==='down'){
+      ctx.fillStyle='#f4c2a1'; ctx.fillRect(8,3,16,14);
+      ctx.fillStyle='#4a3728'; ctx.fillRect(8,3,16,5);
+      ctx.fillStyle='#1a0a08'; ctx.fillRect(11,10,3,3); ctx.fillRect(18,10,3,3);
+      ctx.fillStyle='#c07060'; ctx.fillRect(13,15,6,2);
+    } else {
+      ctx.fillStyle='#4a3728'; ctx.fillRect(8,3,16,14);
+      ctx.fillStyle='#3a2718'; ctx.fillRect(8,3,16,5);
+    }
+    if(equipped.weapon){
+      ctx.fillStyle='#7a3010'; ctx.fillRect(28,18,4,9);
+      ctx.fillStyle='#daa520'; ctx.fillRect(24,25,12,3);
+      ctx.fillStyle=sc; ctx.fillRect(29,8,3,18);
+    }
+    if(equipped.offhand==='w_shield'){
+      ctx.fillStyle='#7a4010'; ctx.fillRect(-5,15,9,14);
+      ctx.fillStyle='#daa520'; ctx.fillRect(-4,18,7,2); ctx.fillRect(-4,24,7,2);
+    }
+  } else {
+    const flip=dir==='left';
+    ctx.save();
+    if(flip){ctx.scale(-1,1);ctx.translate(-32,0);}
+    const lf=frame===1?4:frame===3?-4:0;
+    ctx.fillStyle='#1a1a2e'; ctx.fillRect(8,29,8,13); ctx.fillRect(14+lf,29,8,13);
+    ctx.fillStyle='#251008'; ctx.fillRect(7,40,10,6); ctx.fillRect(13+lf,40,10,6);
+    ctx.fillStyle=ac; ctx.fillRect(5,15,22,14);
+    ctx.fillStyle=ad; ctx.fillRect(5,15,22,3); ctx.fillRect(5,26,22,3);
+    ctx.fillStyle='#f4c2a1'; ctx.fillRect(8,3,15,13);
+    ctx.fillStyle='#4a3728'; ctx.fillRect(8,3,15,5);
+    ctx.fillStyle='#1a0a08'; ctx.fillRect(18,9,3,3);
+    ctx.fillStyle='#d09070'; ctx.fillRect(20,12,2,2);
+    if(equipped.weapon){
+      ctx.fillStyle='#7a3010'; ctx.fillRect(20,18,10,4);
+      ctx.fillStyle='#daa520'; ctx.fillRect(26,14,4,12);
+      ctx.fillStyle=sc; ctx.fillRect(28,4,3,12);
+    }
+    ctx.restore();
+  }
+  ctx.restore();
+}
+
+function drawNPC(x,y,ft,type){
+  const bob=Math.floor(ft/30)%2===1?-1:0;
+  ctx.save(); ctx.translate(x,y+bob);
+  ctx.fillStyle='rgba(0,0,0,0.18)'; ctx.beginPath();
+  ctx.ellipse(16,46,12,4,0,0,Math.PI*2); ctx.fill();
+
+  if(type==='vendor'){
+    ctx.fillStyle='#1a1a2e'; ctx.fillRect(7,29,8,13); ctx.fillRect(17,29,8,13);
+    ctx.fillStyle='#251008'; ctx.fillRect(6,40,10,6); ctx.fillRect(16,40,10,6);
+    ctx.fillStyle='#8b4513'; ctx.fillRect(6,15,20,15);
+    ctx.fillStyle='#6a3010'; ctx.fillRect(6,15,20,3); ctx.fillRect(6,27,20,3);
+    ctx.fillStyle='#daa520'; ctx.fillRect(14,17,4,10);
+    ctx.fillStyle='#f4c2a1'; ctx.fillRect(8,3,16,13);
+    ctx.fillStyle='#888'; ctx.fillRect(8,3,16,5);
+    ctx.fillStyle='#1a0a08'; ctx.fillRect(11,9,3,3); ctx.fillRect(18,9,3,3);
+    ctx.fillStyle='#8b6010'; ctx.fillRect(10,13,12,2);
+    ctx.fillStyle='#5a3010'; ctx.fillRect(5,-2,22,4); ctx.fillRect(9,-12,14,12);
+  } else {
+    const c=type==='npc1'?{b:'#4a7a9b',d:'#2a5a7b',h:'#8b4513'}:{b:'#7a4a9b',d:'#5a2a7b',h:'#1a0a08'};
+    ctx.fillStyle='#1a1a2e'; ctx.fillRect(7,29,8,13); ctx.fillRect(17,29,8,13);
+    ctx.fillStyle='#251008'; ctx.fillRect(6,40,10,6); ctx.fillRect(16,40,10,6);
+    ctx.fillStyle=c.b; ctx.fillRect(6,15,20,15);
+    ctx.fillStyle=c.d; ctx.fillRect(6,15,20,3); ctx.fillRect(6,27,20,3);
+    ctx.fillStyle='#f4c2a1'; ctx.fillRect(8,3,16,13);
+    ctx.fillStyle=c.h; ctx.fillRect(8,3,16,5);
+    ctx.fillStyle='#1a0a08'; ctx.fillRect(11,10,3,3); ctx.fillRect(18,10,3,3);
+    ctx.fillStyle='#c07060'; ctx.fillRect(13,14,6,2);
+  }
+  ctx.restore();
+}
+
+function drawItemIcon(item,x,y,s){
+  if(!item) return;
+  s=s||32;
+  ctx.save(); ctx.translate(x,y);
+  switch(item.type){
+    case 'weapon':
+      ctx.fillStyle='#7a3010'; ctx.fillRect(s/2-2,s/2,4,s/2-2);
+      ctx.fillStyle='#daa520'; ctx.fillRect(3,s/2-2,s-6,4);
+      ctx.fillStyle=item.color; ctx.fillRect(s/2-2,2,4,s/2-4);
+      break;
+    case 'armor':
+      ctx.fillStyle=item.color; ctx.fillRect(3,5,s-6,s-7);
+      ctx.fillStyle='rgba(255,255,255,0.25)'; ctx.fillRect(5,7,6,s-12); ctx.fillRect(s-11,7,6,s-12);
+      break;
+    case 'shield':
+      ctx.fillStyle=item.color;
+      ctx.beginPath(); ctx.moveTo(s/2,2); ctx.lineTo(s-2,6); ctx.lineTo(s-2,s*0.6);
+      ctx.lineTo(s/2,s-2); ctx.lineTo(2,s*0.6); ctx.lineTo(2,6); ctx.closePath(); ctx.fill();
+      ctx.fillStyle='#daa520'; ctx.fillRect(s/2-1,4,2,s-8); ctx.fillRect(3,s/2-1,s-6,2);
+      break;
+    case 'consumable':
+      if(item.id==='bread'){
+        ctx.fillStyle='#c8a030'; ctx.fillRect(3,8,s-6,s-12);
+        ctx.fillStyle='#a07020'; ctx.fillRect(3,8,s-6,4);
+      } else {
+        ctx.fillStyle='#888'; ctx.fillRect(s/2-2,3,4,5);
+        ctx.fillStyle=item.color; ctx.fillRect(3,8,s-6,s-12);
+        ctx.fillStyle='rgba(255,255,255,0.3)'; ctx.fillRect(5,10,4,s-16);
+      }
+      break;
+    default:
+      ctx.fillStyle=item.color||'#daa520'; ctx.fillRect(3,3,s-6,s-6);
+  }
+  ctx.restore();
+}
+
+// ── CAMERA ────────────────────────────────────────────────────
+const cam={x:0,y:0};
+function updateCam(px,py){
+  cam.x+=(px-W/2+TILE/2-cam.x)*0.12;
+  cam.y+=(py-H/2+TILE/2-cam.y)*0.12;
+  cam.x=Math.max(0,Math.min(MCOLS*TILE-W,cam.x));
+  cam.y=Math.max(0,Math.min(MROWS*TILE-H,cam.y));
+}
+
+// ── PLAYER ────────────────────────────────────────────────────
+const player={
+  x:13*TILE, y:12*TILE, speed:3,
+  dir:'down', frame:0, ft:0, moving:false,
+  hp:100, maxHp:100, gold:50,
+  inventory:[
+    {itemId:'iron_sword',qty:1},{itemId:'leather_armor',qty:1},
+    {itemId:'health_potion',qty:2},{itemId:'bread',qty:3},
+  ],
+  equipped:{weapon:'iron_sword',armor:'leather_armor',offhand:null},
+};
+
+function collides(nx,ny){
+  const m=8;
+  const pts=[[nx+m,ny+m],[nx+TILE-m,ny+m],[nx+m,ny+TILE-m],[nx+TILE-m,ny+TILE-m]];
+  for(const [px,py] of pts){
+    const tx=Math.floor(px/TILE), ty=Math.floor(py/TILE);
+    if(tx<0||ty<0||tx>=MCOLS||ty>=MROWS||SOLID.has(MAP[ty][tx])) return true;
+  }
+  for(const n of NPCS){
+    if(Math.abs(nx-n.x)<34&&Math.abs(ny-n.y)<34) return true;
+  }
+  return false;
+}
+
+function updatePlayer(dt){
+  if(gs!==GS.PLAY) return;
+  let dx=0,dy=0;
+  if(keys['a']||keys['arrowleft']) dx=-1;
+  if(keys['d']||keys['arrowright']) dx=1;
+  if(keys['w']||keys['arrowup']) dy=-1;
+  if(keys['s']||keys['arrowdown']) dy=1;
+  if(dx&&dy){dx*=0.707;dy*=0.707;}
+  player.moving=!!(dx||dy);
+  if(dx<0) player.dir='left'; else if(dx>0) player.dir='right';
+  else if(dy<0) player.dir='up'; else if(dy>0) player.dir='down';
+  const sp=player.speed;
+  if(!collides(player.x+dx*sp,player.y)) player.x+=dx*sp;
+  if(!collides(player.x,player.y+dy*sp)) player.y+=dy*sp;
+  player.x=Math.max(0,Math.min(MCOLS*TILE-TILE,player.x));
+  player.y=Math.max(0,Math.min(MROWS*TILE-TILE,player.y));
+  if(player.moving){ player.ft+=dt; if(player.ft>160){player.frame=(player.frame+1)%4;player.ft=0;} }
+  else player.frame=0;
+}
+
+// ── NPCS ─────────────────────────────────────────────────────
+const NPCS=[
+  { id:'maria',name:'Maria',x:5*TILE,y:5*TILE,type:'npc1',ft:0,
+    dialogs:['Hello there, traveler!','Good morning! Lovely day, isn\'t it?','Good evening! Stay safe out there.','Have you visited the merchant Bob?','These lands have been peaceful lately.'] },
+  { id:'tom',name:'Tom',x:7*TILE,y:13*TILE,type:'npc2',ft:0,
+    dialogs:['Hello! What brings you here?','Good morning, adventurer!','Good evening! The stars are beautiful tonight.','I heard there are treasures beyond the forest.','Stay alert on your travels!'] },
+  { id:'vendor',name:"Bob's Shop",x:19*TILE,y:4*TILE,type:'vendor',ft:0,
+    dialogs:['Welcome to my shop! Best prices in the realm!','Good morning! Care to browse my wares?','Good evening! Everything must go!','I buy and sell all kinds of goods!'],
+    shopItems:[
+      {itemId:'health_potion',qty:99},{itemId:'bread',qty:99},{itemId:'iron_sword',qty:1},
+      {itemId:'steel_sword',qty:1},{itemId:'leather_armor',qty:1},{itemId:'chain_mail',qty:1},{itemId:'w_shield',qty:1},
+    ]
+  },
+];
+
+function nearbyNPC(){
+  for(const n of NPCS){
+    const dx=player.x-n.x, dy=player.y-n.y;
+    if(Math.sqrt(dx*dx+dy*dy)<80) return n;
+  }
+  return null;
+}
+
+function tryInteract(){
+  const n=nearbyNPC();
+  if(!n) return;
+  if(n.type==='vendor'){ openShop(n); } else { openDialog(n); }
+}
+
+// ── DIALOG ────────────────────────────────────────────────────
+const dlg={active:false,npc:null,text:'',full:'',ci:0,ct:0};
+function openDialog(npc){
+  dlg.npc=npc; dlg.full=npc.dialogs[Math.floor(Math.random()*npc.dialogs.length)];
+  dlg.text=''; dlg.ci=0; dlg.ct=0; dlg.active=true; gs=GS.DIALOG;
+}
+function updateDialog(dt){
+  if(!dlg.active) return;
+  if(dlg.ci<dlg.full.length){ dlg.ct+=dt; if(dlg.ct>35){dlg.text+=dlg.full[dlg.ci++];dlg.ct=0;} }
+}
+function drawDialog(){
+  if(!dlg.active) return;
+  const bx=50,by=H-155,bw=W-100,bh=128;
+  ctx.fillStyle='rgba(0,0,18,0.94)'; ctx.fillRect(bx,by,bw,bh);
+  ctx.strokeStyle='#daa520'; ctx.lineWidth=3; ctx.strokeRect(bx,by,bw,bh);
+  ctx.lineWidth=1; ctx.strokeStyle='#aa8800'; ctx.strokeRect(bx+4,by+4,bw-8,bh-8);
+  ctx.fillStyle='#daa520'; ctx.font='bold 15px monospace'; ctx.fillText(dlg.npc.name,bx+14,by+20);
+  ctx.fillStyle='#fff'; ctx.font='13px monospace'; wrapText(dlg.text,bx+14,by+38,bw-28,20);
+  if(dlg.ci>=dlg.full.length){
+    ctx.fillStyle='#daa52088'; ctx.font='11px monospace';
+    ctx.fillText('[Click or E to close]',bx+bw-165,by+bh-8);
+    if(mouse.clicked||kjp['e']){ gs=GS.PLAY; dlg.active=false; }
+  }
+}
+function wrapText(text,x,y,maxW,lh){
+  const words=text.split(' '); let line='',cy=y;
+  for(const w of words){
+    const t=line+w+' ';
+    if(ctx.measureText(t).width>maxW&&line){ctx.fillText(line,x,cy);line=w+' ';cy+=lh;}
+    else line=t;
+  }
+  ctx.fillText(line,x,cy);
+}
+
+// ── INVENTORY ─────────────────────────────────────────────────
+const inv={sel:-1};
+function drawInventory(){
+  ctx.fillStyle='rgba(0,0,0,0.78)'; ctx.fillRect(0,0,W,H);
+  const bx=100,by=55,bw=600,bh=490;
+  ctx.fillStyle='#080818'; ctx.fillRect(bx,by,bw,bh);
+  ctx.strokeStyle='#daa520'; ctx.lineWidth=3; ctx.strokeRect(bx,by,bw,bh);
+  ctx.lineWidth=1; ctx.strokeStyle='#806010'; ctx.strokeRect(bx+4,by+4,bw-8,bh-8);
+  ctx.fillStyle='#daa520'; ctx.font='bold 18px monospace'; ctx.fillText('INVENTORY',bx+16,by+26);
+  ctx.fillStyle='#ffdd66'; ctx.font='15px monospace';
+  ctx.textAlign='right'; ctx.fillText(`Gold: ${player.gold}g`,bx+bw-12,by+26); ctx.textAlign='left';
+
+  const ss=58,cols=6,sx0=bx+14,sy0=by+42;
+  inv._tooltip=null;
+  for(let i=0;i<24;i++){
+    const c=i%cols, r=Math.floor(i/cols);
+    const sx=sx0+c*(ss+5), sy=sy0+r*(ss+5);
+    const ii=player.inventory[i];
+    const isSel=inv.sel===i;
+    const isEq=ii&&(player.equipped.weapon===ii.itemId||player.equipped.armor===ii.itemId||player.equipped.offhand===ii.itemId);
+    ctx.fillStyle=isSel?'#181840':'#0c0c28'; ctx.fillRect(sx,sy,ss,ss);
+    ctx.strokeStyle=isEq?'#daa520':isSel?'#6688ff':'#2a3a55'; ctx.lineWidth=2; ctx.strokeRect(sx,sy,ss,ss);
+    if(ii){
+      drawItemIcon(ITEMS[ii.itemId],sx+5,sy+5,ss-10);
+      if(ii.qty>1){ ctx.fillStyle='#fff'; ctx.font='11px monospace'; ctx.fillText(ii.qty,sx+ss-18,sy+ss-4); }
+      if(isEq){ ctx.fillStyle='#daa520'; ctx.font='9px monospace'; ctx.fillText('E',sx+3,sy+10); }
+      if(mouse.x>=sx&&mouse.x<sx+ss&&mouse.y>=sy&&mouse.y<sy+ss){
+        inv._tooltip={item:ITEMS[ii.itemId],x:sx,y:sy};
+        if(mouse.clicked){ inv.sel=i; }
+      }
+    }
+  }
+
+  // Equipped panel
+  const epx=sx0+cols*(ss+5)+8, epy=sy0;
+  ctx.fillStyle='#daa520'; ctx.font='bold 13px monospace'; ctx.fillText('EQUIPPED',epx,epy+13);
+  const eSlots=[{label:'Weapon',key:'weapon',y:epy+18},{label:'Armor',key:'armor',y:epy+88},{label:'Shield',key:'offhand',y:epy+158}];
+  for(const es of eSlots){
+    ctx.fillStyle='#0c0c28'; ctx.fillRect(epx,es.y,52,52);
+    ctx.strokeStyle='#daa520'; ctx.lineWidth=1; ctx.strokeRect(epx,es.y,52,52);
+    ctx.fillStyle='#667'; ctx.font='10px monospace'; ctx.fillText(es.label,epx,es.y+63);
+    const eq=player.equipped[es.key];
+    if(eq) drawItemIcon(ITEMS[eq],epx+4,es.y+4,44);
+  }
+
+  // Action panel
+  if(inv.sel>=0&&player.inventory[inv.sel]){
+    const ii=player.inventory[inv.sel], item=ITEMS[ii.itemId];
+    const ax=bx+14, ay=by+bh-105;
+    ctx.fillStyle='rgba(0,0,0,0.6)'; ctx.fillRect(ax-4,ay-4,bw-20,95);
+    ctx.fillStyle='#daa520'; ctx.font='bold 13px monospace'; ctx.fillText(item.name,ax,ay+14);
+    ctx.fillStyle='#aac'; ctx.font='11px monospace'; ctx.fillText(item.desc,ax,ay+30);
+    ctx.fillStyle='#ffdd66'; ctx.fillText(`Sell value: ${item.sellPrice}g`,ax,ay+46);
+
+    if(item.type==='consumable'){
+      btn('Use',ax,ay+54,75,26,'#223366','#334488');
+      if(isClicked(ax,ay+54,75,26)){
+        if(item.effect?.hp) player.hp=Math.min(player.maxHp,player.hp+item.effect.hp);
+        ftxt(`+${item.effect?.hp||'?'} HP`,W/2,H/2-20,'#44ff44');
+        ii.qty>1?ii.qty--:player.inventory.splice(inv.sel,1); inv.sel=-1;
+      }
+    } else {
+      const slot=item.type==='weapon'?'weapon':item.type==='armor'?'armor':'offhand';
+      const isEq=player.equipped[slot]===item.id;
+      btn(isEq?'Unequip':'Equip',ax,ay+54,85,26,'#223322','#334433');
+      if(isClicked(ax,ay+54,85,26)){ player.equipped[slot]=isEq?null:item.id; }
+    }
+    btn('Drop',ax+100,ay+54,70,26,'#331111','#552222');
+    if(isClicked(ax+100,ay+54,70,26)){
+      const ii2=player.inventory[inv.sel];
+      ii2.qty>1?ii2.qty--:player.inventory.splice(inv.sel,1); inv.sel=-1;
+    }
+  }
+
+  if(inv._tooltip) drawTooltip(inv._tooltip.item,inv._tooltip.x,inv._tooltip.y-68);
+
+  btn('Close [ESC]',bx+bw-118,by+6,108,24,'#441111','#662222');
+  if(isClicked(bx+bw-118,by+6,108,24)||kjp['escape']){ gs=GS.PLAY; inv.sel=-1; }
+}
+
+// ── SHOP ──────────────────────────────────────────────────────
+const shop={npc:null,tab:'buy',scroll:0};
+function openShop(npc){
+  shop.npc=npc; shop.tab='buy'; shop.scroll=0; gs=GS.SHOP;
+}
+function drawShop(){
+  ctx.fillStyle='rgba(0,0,0,0.78)'; ctx.fillRect(0,0,W,H);
+  const bx=70,by=45,bw=660,bh=510;
+  ctx.fillStyle='#080818'; ctx.fillRect(bx,by,bw,bh);
+  ctx.strokeStyle='#daa520'; ctx.lineWidth=3; ctx.strokeRect(bx,by,bw,bh);
+  ctx.lineWidth=1; ctx.strokeStyle='#806010'; ctx.strokeRect(bx+4,by+4,bw-8,bh-8);
+  ctx.fillStyle='#daa520'; ctx.font='bold 18px monospace'; ctx.fillText(shop.npc.name,bx+16,by+26);
+  ctx.fillStyle='#ffdd66'; ctx.font='15px monospace';
+  ctx.textAlign='right'; ctx.fillText(`Your Gold: ${player.gold}g`,bx+bw-12,by+26); ctx.textAlign='left';
+
+  btn('BUY',bx+14,by+36,80,28,shop.tab==='buy'?'#1a3a1a':'#0c1a0c','#2a5a2a');
+  btn('SELL',bx+104,by+36,80,28,shop.tab==='sell'?'#3a1a1a':'#1a0c0c','#5a2a2a');
+  if(isClicked(bx+14,by+36,80,28)) shop.tab='buy';
+  if(isClicked(bx+104,by+36,80,28)) shop.tab='sell';
+
+  const lx=bx+14,ly=by+74,lw=bw-28,lh=60;
+  const items=shop.tab==='buy'?shop.npc.shopItems:
+    player.inventory.map((ii,idx)=>({...ii,_idx:idx})).filter(ii=>ITEMS[ii.itemId]);
+
+  ctx.save(); ctx.rect(lx,ly,lw,bh-90); ctx.clip();
+  for(let i=0;i<items.length;i++){
+    const si=items[i];
+    const item=ITEMS[si.itemId]; if(!item) continue;
+    const sy=ly+i*(lh+4);
+    const isSel=false;
+    ctx.fillStyle='#0c0c28'; ctx.fillRect(lx,sy,lw,lh);
+    ctx.strokeStyle='#2a3a55'; ctx.lineWidth=1; ctx.strokeRect(lx,sy,lw,lh);
+    drawItemIcon(item,lx+4,sy+6,48);
+    ctx.fillStyle='#eee'; ctx.font='bold 13px monospace'; ctx.fillText(item.name,lx+58,sy+22);
+    ctx.fillStyle='#99a'; ctx.font='11px monospace'; ctx.fillText(item.desc,lx+58,sy+38);
+    if(shop.tab==='buy'){
+      const price=item.buyPrice;
+      ctx.fillStyle=player.gold>=price?'#ffdd66':'#ff6666';
+      ctx.font='bold 13px monospace'; ctx.fillText(`${price}g`,lx+lw-75,sy+22);
+      const canBuy=player.gold>=price;
+      btn('Buy',lx+lw-65,sy+30,52,22,canBuy?'#1a3a1a':'#1a1010',canBuy?'#2a5a2a':'#2a1a1a');
+      if(isClicked(lx+lw-65,sy+30,52,22)&&canBuy){
+        player.gold-=price;
+        const ex=player.inventory.find(x=>x.itemId===item.id);
+        ex?ex.qty++:player.inventory.push({itemId:item.id,qty:1});
+        ftxt(`-${price}g`,W/2,H/2,'#ff6644');
+      }
+    } else {
+      const price=item.sellPrice;
+      ctx.fillStyle='#ffdd66'; ctx.font='bold 13px monospace'; ctx.fillText(`${price}g`,lx+lw-75,sy+22);
+      btn('Sell',lx+lw-65,sy+30,52,22,'#3a1a1a','#5a2a2a');
+      if(isClicked(lx+lw-65,sy+30,52,22)){
+        player.gold+=price;
+        const idx=si._idx;
+        if(player.equipped.weapon===item.id) player.equipped.weapon=null;
+        if(player.equipped.armor===item.id) player.equipped.armor=null;
+        if(player.equipped.offhand===item.id) player.equipped.offhand=null;
+        si.qty>1?si.qty--:player.inventory.splice(idx,1);
+        ftxt(`+${price}g`,W/2,H/2,'#44ff66');
+      }
+    }
+  }
+  ctx.restore();
+
+  btn('Close [ESC]',bx+bw-118,by+6,108,24,'#441111','#662222');
+  if(isClicked(bx+bw-118,by+6,108,24)||kjp['escape']) gs=GS.PLAY;
+}
+
+// ── TOOLTIP ───────────────────────────────────────────────────
+function drawTooltip(item,x,y){
+  if(!item) return;
+  const tw=190,th=65,tx=Math.min(x,W-tw-8),ty=Math.max(8,y);
+  ctx.fillStyle='rgba(0,0,18,0.97)'; ctx.fillRect(tx,ty,tw,th);
+  ctx.strokeStyle='#daa520'; ctx.lineWidth=1; ctx.strokeRect(tx,ty,tw,th);
+  ctx.fillStyle='#daa520'; ctx.font='bold 12px monospace'; ctx.fillText(item.name,tx+8,ty+16);
+  ctx.fillStyle='#aac'; ctx.font='11px monospace'; ctx.fillText(item.desc,tx+8,ty+30);
+  ctx.fillStyle='#ffdd66'; ctx.fillText(`Buy: ${item.buyPrice}g  Sell: ${item.sellPrice}g`,tx+8,ty+46);
+  if(item.stat){ ctx.fillStyle='#88ff88'; ctx.fillText(Object.entries(item.stat).map(([k,v])=>`${k}+${v}`).join(' '),tx+8,ty+60); }
+}
+
+// ── UI HELPERS ────────────────────────────────────────────────
+function btn(text,x,y,w,h,bg,hov){
+  const over=mouse.x>=x&&mouse.x<x+w&&mouse.y>=y&&mouse.y<y+h;
+  ctx.fillStyle=over?hov:bg; ctx.fillRect(x,y,w,h);
+  ctx.strokeStyle='#daa520'; ctx.lineWidth=1; ctx.strokeRect(x,y,w,h);
+  ctx.fillStyle='#fff'; ctx.font='11px monospace'; ctx.textAlign='center';
+  ctx.fillText(text,x+w/2,y+h/2+4); ctx.textAlign='left';
+}
+function isClicked(x,y,w,h){
+  return mouse.clicked&&mouse.x>=x&&mouse.x<x+w&&mouse.y>=y&&mouse.y<y+h;
+}
+
+// ── FLOATING TEXT ─────────────────────────────────────────────
+const fts=[];
+function ftxt(text,x,y,color){ fts.push({text,x,y,color,life:1.5,max:1.5}); }
+function updateFts(dt){ for(let i=fts.length-1;i>=0;i--){ fts[i].life-=dt/1000; fts[i].y-=0.5; if(fts[i].life<=0) fts.splice(i,1); } }
+function drawFts(){
+  ctx.textAlign='center';
+  for(const f of fts){
+    ctx.globalAlpha=Math.max(0,f.life/f.max);
+    ctx.fillStyle=f.color; ctx.font='bold 18px monospace'; ctx.fillText(f.text,f.x,f.y);
+  }
+  ctx.globalAlpha=1; ctx.textAlign='left';
+}
+
+// ── HUD ───────────────────────────────────────────────────────
+function drawHUD(){
+  // HP bar
+  ctx.fillStyle='#000'; ctx.fillRect(10,10,156,20);
+  ctx.fillStyle=player.hp>50?'#cc2222':player.hp>25?'#cc8800':'#cc4400';
+  ctx.fillRect(12,12,Math.max(0,152*(player.hp/player.maxHp)),16);
+  ctx.strokeStyle='#daa520'; ctx.lineWidth=1; ctx.strokeRect(10,10,156,20);
+  ctx.fillStyle='#fff'; ctx.font='11px monospace'; ctx.fillText(`HP ${player.hp}/${player.maxHp}`,16,24);
+  // Gold
+  ctx.fillStyle='rgba(0,0,18,0.75)'; ctx.fillRect(10,34,105,20);
+  ctx.strokeStyle='#daa520'; ctx.lineWidth=1; ctx.strokeRect(10,34,105,20);
+  ctx.fillStyle='#ffdd66'; ctx.font='bold 13px monospace'; ctx.fillText(`Gold: ${player.gold}`,16,48);
+  // Equipped
+  ctx.fillStyle='rgba(0,0,18,0.75)'; ctx.fillRect(10,58,130,20);
+  ctx.strokeStyle='#daa520'; ctx.lineWidth=1; ctx.strokeRect(10,58,130,20);
+  ctx.fillStyle='#aac'; ctx.font='10px monospace';
+  const wp=player.equipped.weapon?ITEMS[player.equipped.weapon].name.replace(' Sword','').replace(' Armor',''):'None';
+  const ar=player.equipped.armor?ITEMS[player.equipped.armor].name.split(' ')[0]:'None';
+  ctx.fillText(`⚔${wp} 🛡${ar}`,14,71);
+  // Bottom bar
+  ctx.fillStyle='rgba(0,0,0,0.55)'; ctx.fillRect(0,H-22,W,22);
+  ctx.fillStyle='#8899aa'; ctx.font='11px monospace';
+  ctx.fillText('WASD:Move  E:Talk  I:Inventory  ESC:Close',10,H-7);
+  // [I] button
+  btn('[I] Bag',W-90,10,80,26,'#1a1a3a','#2a2a5a');
+  if(isClicked(W-90,10,80,26)) gs=GS.INV;
+  // Nearby NPC prompt
+  const nn=nearbyNPC();
+  if(nn&&gs===GS.PLAY){
+    const sx=nn.x-cam.x+TILE/2, sy=nn.y-cam.y-8;
+    if(sx>0&&sx<W&&sy>0&&sy<H){
+      ctx.fillStyle='rgba(0,0,18,0.88)'; ctx.fillRect(sx-65,sy-20,130,22);
+      ctx.strokeStyle='#daa520'; ctx.lineWidth=1; ctx.strokeRect(sx-65,sy-20,130,22);
+      ctx.fillStyle='#daa520'; ctx.font='11px monospace'; ctx.textAlign='center';
+      ctx.fillText(`[E] ${nn.type==='vendor'?'Shop':'Talk'}: ${nn.name}`,sx,sy-4);
+      ctx.textAlign='left';
+    }
+  }
+}
+
+// ── MENU ──────────────────────────────────────────────────────
+let mAnim=0;
+function drawMenu(){
+  ctx.fillStyle='#060612'; ctx.fillRect(0,0,W,H);
+  // Stars
+  for(let i=0;i<100;i++){
+    const sx=(i*137.5+mAnim*0.1)%W, sy=(i*97.3)%(H*0.75);
+    const a=0.3+0.7*Math.abs(Math.sin(i*0.7+mAnim*0.015));
+    ctx.fillStyle=`rgba(255,255,240,${a})`; ctx.fillRect(sx,sy,i%3===0?2:1,i%3===0?2:1);
+  }
+  // Mountains
+  ctx.fillStyle='#0f1e2e';
+  ctx.beginPath(); ctx.moveTo(0,H*0.62);
+  [100,H*.36,200,H*.56,360,H*.24,500,H*.5,660,H*.3,800,H*.46].forEach((v,i)=>i%2===0?null:ctx.lineTo(v,i%2===0?v:v));
+  // redraw properly
+  ctx.beginPath(); ctx.moveTo(0,H*.62);
+  const pts1=[[100,H*.36],[200,H*.56],[360,H*.24],[500,H*.5],[660,H*.3],[800,H*.46],[W,H*.62],[W,H],[0,H]];
+  pts1.forEach(([px,py])=>ctx.lineTo(px,py)); ctx.closePath(); ctx.fill();
+  ctx.fillStyle='#0c1820';
+  ctx.beginPath(); ctx.moveTo(0,H*.68);
+  const pts2=[[140,H*.46],[280,H*.62],[430,H*.38],[570,H*.56],[710,H*.42],[W,H*.6],[W,H],[0,H]];
+  pts2.forEach(([px,py])=>ctx.lineTo(px,py)); ctx.closePath(); ctx.fill();
+  ctx.fillStyle='#121e12'; ctx.fillRect(0,H*.74,W,H*.26);
+  // Trees silhouette
+  for(let i=0;i<12;i++){
+    const tx=i*72+20, ty=H*.74;
+    ctx.fillStyle='#0a180a'; ctx.fillRect(tx+14,ty,6,30);
+    ctx.fillStyle='#0d1f0d'; ctx.fillRect(tx,ty-30,34,34); ctx.fillRect(tx+6,ty-50,22,28);
+  }
+  // Title
+  ctx.textAlign='center';
+  ctx.font='bold 58px monospace';
+  ctx.fillStyle='rgba(0,0,0,0.7)'; ctx.fillText('CHRONICLES',W/2+3,H*.22+3); ctx.fillText('OF THE REALM',W/2+3,H*.22+68+3);
+  const g=ctx.createLinearGradient(0,H*.1,0,H*.35);
+  g.addColorStop(0,'#fff8cc'); g.addColorStop(0.5,'#daa520'); g.addColorStop(1,'#7a5510');
+  ctx.fillStyle=g;
+  ctx.fillText('CHRONICLES',W/2,H*.22); ctx.fillText('OF THE REALM',W/2,H*.22+68);
+  ctx.fillStyle='#aaccee'; ctx.font='16px monospace'; ctx.fillText('A Top-Down RPG Adventure',W/2,H*.22+105);
+  // Blinking prompt
+  if(Math.sin(mAnim*0.055)>0){
+    ctx.fillStyle='#daa520'; ctx.font='bold 22px monospace'; ctx.fillText('▶  PRESS ENTER TO START  ◀',W/2,H*.73);
+  }
+  ctx.fillStyle='#556677'; ctx.font='12px monospace';
+  ctx.fillText('WASD: Move  |  E: Interact  |  I: Inventory  |  ESC: Close panels',W/2,H*.84);
+  ctx.fillText('Talk to villagers, visit the merchant, explore the village!',W/2,H*.89);
+  ctx.textAlign='left'; mAnim++;
+  if(kjp['enter']||mouse.clicked){ gs=GS.PLAY; }
+}
+
+// ── WORLD RENDER ──────────────────────────────────────────────
+function drawWorld(){
+  ctx.save(); ctx.translate(-Math.round(cam.x),-Math.round(cam.y));
+  const c0=Math.max(0,Math.floor(cam.x/TILE)), c1=Math.min(MCOLS,Math.ceil((cam.x+W)/TILE));
+  const r0=Math.max(0,Math.floor(cam.y/TILE)), r1=Math.min(MROWS,Math.ceil((cam.y+H)/TILE));
+  for(let r=r0;r<r1;r++) for(let c=c0;c<c1;c++) drawTile(MAP[r][c],c*TILE,r*TILE);
+
+  // Sort by Y
+  const ents=[
+    {y:player.y,draw:()=>drawPlayer(player.x,player.y,player.dir,player.frame,player.equipped)},
+    ...NPCS.map(n=>({y:n.y,draw:()=>{n.ft++;drawNPC(n.x,n.y,n.ft,n.type);}}))
+  ].sort((a,b)=>a.y-b.y);
+  for(const e of ents) e.draw();
+
+  // NPC name tags
+  for(const n of NPCS){
+    ctx.fillStyle='rgba(0,0,0,0.6)'; ctx.font='10px monospace'; ctx.textAlign='center';
+    ctx.fillText(n.name,n.x+TILE/2,n.y-4);
+    ctx.textAlign='left';
+  }
+  ctx.restore();
+}
+
+// ── KEYDOWN ACTIONS ───────────────────────────────────────────
+document.addEventListener('keydown',e=>{
+  const k=e.key.toLowerCase();
+  if(gs===GS.PLAY){
+    if(k==='e') tryInteract();
+    if(k==='i') gs=GS.INV;
+    if(k==='escape') gs=GS.MENU;
+  } else if(gs===GS.INV){
+    if(k==='escape'||k==='i'){ gs=GS.PLAY; inv.sel=-1; }
+  } else if(gs===GS.SHOP){
+    if(k==='escape') gs=GS.PLAY;
+  }
+});
+
+// ── GAME LOOP ─────────────────────────────────────────────────
+let last=0;
+function loop(ts){
+  const dt=Math.min(ts-last,100); last=ts;
+  ctx.clearRect(0,0,W,H);
+  if(gs===GS.MENU){ drawMenu(); }
+  else {
+    updatePlayer(dt); updateCam(player.x,player.y);
+    updateDialog(dt); updateFts(dt);
+    drawWorld(); drawHUD(); drawFts();
+    if(gs===GS.DIALOG) drawDialog();
+    if(gs===GS.INV) drawInventory();
+    if(gs===GS.SHOP) drawShop();
+  }
+  mouse.clicked=false;
+  Object.keys(kjp).forEach(k=>delete kjp[k]);
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(ts=>{ last=ts; requestAnimationFrame(loop); });
+</script>
+</body>
+</html>

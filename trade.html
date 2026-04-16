@@ -1,0 +1,1005 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Merchant Roads</title>
+<style>
+* { margin:0; padding:0; box-sizing:border-box; }
+body { background:#0e0a04; display:flex; justify-content:center; align-items:center; height:100vh; overflow:hidden; font-family:monospace; }
+canvas { display:block; cursor:default; }
+</style>
+</head>
+<body>
+<canvas id="game" width="800" height="600"></canvas>
+<script>
+'use strict';
+const C = document.getElementById('game');
+const ctx = C.getContext('2d');
+const W = 800, H = 600;
+
+// ── GAME STATES ───────────────────────────────────────────────
+const GS = { MENU:0, MAP:1, TOWN:2, MARKET:3, TRAVEL:4, EVENT:5, WIN:6, SHIP_HOLD:7, SHIPYARD:8 };
+let gs = GS.MENU;
+
+// ── INPUT ─────────────────────────────────────────────────────
+const mouse = { x:0, y:0, clicked:false };
+C.addEventListener('mousemove', e => {
+  const r = C.getBoundingClientRect();
+  mouse.x = (e.clientX - r.left) * (W / r.width);
+  mouse.y = (e.clientY - r.top) * (H / r.height);
+});
+C.addEventListener('mousedown', () => { mouse.clicked = true; });
+const kjp = {};
+document.addEventListener('keydown', e => { if (!e.repeat) kjp[e.key.toLowerCase()] = true; });
+
+// ── GOODS (12 total) ──────────────────────────────────────────
+const GOODS = [
+  { id:'grain',   name:'Grain',      wt:3, base:8,   clr:'#c8a020', desc:'Staple crop grown in plains regions.' },
+  { id:'veggies', name:'Vegetables', wt:2, base:12,  clr:'#48a030', desc:'Fresh produce, always in demand.' },
+  { id:'iron',    name:'Iron Ore',   wt:5, base:20,  clr:'#807888', desc:'Raw ore smelted into tools and weapons.' },
+  { id:'coal',    name:'Coal',       wt:4, base:15,  clr:'#383848', desc:'Fuel for forges and furnaces.' },
+  { id:'fish',    name:'Fish',       wt:2, base:10,  clr:'#3878b8', desc:'Salted catch from coastal waters.' },
+  { id:'salt',    name:'Salt',       wt:1, base:25,  clr:'#d0d0c8', desc:'Essential preservative, light and valuable.' },
+  { id:'tools',   name:'Tools',      wt:4, base:45,  clr:'#906030', desc:'Crafted iron implements for farmers and builders.' },
+  { id:'cloth',   name:'Cloth',      wt:2, base:30,  clr:'#805098', desc:'Woven fabric traded across all regions.' },
+  { id:'spices',  name:'Spices',     wt:1, base:80,  clr:'#c85018', desc:'Rare seasoning from distant shores.' },
+  { id:'rope',    name:'Rope',       wt:3, base:18,  clr:'#b09050', desc:'Braided cord for ships and construction.' },
+  { id:'pearls',  name:'Pearls',     wt:1, base:150, clr:'#e8e0f0', desc:'Lustrous sea gems from island divers.' },
+  { id:'silk',    name:'Silk',       wt:1, base:110, clr:'#d090c0', desc:'Fine fabric woven on distant island looms.' },
+];
+const GID = Object.fromEntries(GOODS.map(g => [g.id, g]));
+
+// ── TOWNS (6 total) ───────────────────────────────────────────
+// supply: ~100=normal, >140=surplus (cheap to buy), <70=scarce (expensive)
+function ms(v) { return Object.fromEntries(GOODS.map((g,i) => [g.id, v[i]])); }
+
+const TOWNS = [
+  { id:'greenfield', name:'Greenfield', x:195, y:280,
+    desc:'A fertile farming village nestled in rolling plains. The smell of bread fills the air.',
+    spec:'Grain & Vegetables', biome:'plains', rep:50, coastal:false,
+    sup: ms([180,160, 40, 50, 60, 50, 40, 50, 20, 60, 15, 20]),
+    bsup:ms([180,160, 40, 50, 60, 50, 40, 50, 20, 60, 15, 20]) },
+  { id:'stonemoor', name:'Stonemoor', x:100, y:115,
+    desc:'A weathered mining town carved into the mountains. Every man here has dust in his lungs.',
+    spec:'Iron Ore & Coal', biome:'mountain', rep:50, coastal:false,
+    sup: ms([ 30, 40,180,160, 40, 40, 80, 40, 20, 50, 10, 15]),
+    bsup:ms([ 30, 40,180,160, 40, 40, 80, 40, 20, 50, 10, 15]) },
+  { id:'saltport', name:'Saltport', x:630, y:175,
+    desc:'A bustling port city where sea trade flows freely. Ships arrive daily from distant lands.',
+    spec:'Fish, Salt & Spices', biome:'coast', rep:50, coastal:true,
+    sup: ms([ 80, 70, 60, 50,200,180, 60, 80,150,100, 60, 70]),
+    bsup:ms([ 80, 70, 60, 50,200,180, 60, 80,150,100, 60, 70]) },
+  { id:'ashveld', name:'Ashveld', x:505, y:445,
+    desc:'A smoky industrial town driven by craft and manufacture. The forges never stop.',
+    spec:'Tools, Cloth & Rope', biome:'industrial', rep:50, coastal:false,
+    sup: ms([ 60, 50,100,120, 50, 60,170,160, 40,150, 20, 30]),
+    bsup:ms([ 60, 50,100,120, 50, 60,170,160, 40,150, 20, 30]) },
+  { id:'duskmarket', name:'Duskmarket', x:355, y:340,
+    desc:'A shadowy crossroads where any deal can be struck. Ask no questions here.',
+    spec:'Rare Goods & Information', biome:'dark', rep:50, coastal:false,
+    sup: ms([100,100,100,100,100,100,100,100,130,100, 70, 75]),
+    bsup:ms([100,100,100,100,100,100,100,100,130,100, 70, 75]) },
+  { id:'tides_end', name:"Tide's End", x:725, y:390,
+    desc:"An isolated island settlement reached only by sea. Pearl divers and silk weavers thrive here.",
+    spec:'Pearls & Silk', biome:'island', rep:50, coastal:true,
+    sup: ms([ 60, 50, 20, 20,180,160, 30, 50,120, 40,210,195]),
+    bsup:ms([ 60, 50, 20, 20,180,160, 30, 50,120, 40,210,195]) },
+];
+const TID = Object.fromEntries(TOWNS.map(t => [t.id, t]));
+
+// Road network: [from, to, days, type]  type: 'land'|'sea'
+const ROADS = [
+  ['stonemoor',  'greenfield',  2, 'land'],
+  ['greenfield', 'duskmarket',  2, 'land'],
+  ['greenfield', 'saltport',    3, 'land'],
+  ['duskmarket', 'saltport',    2, 'land'],
+  ['duskmarket', 'ashveld',     2, 'land'],
+  ['saltport',   'ashveld',     2, 'land'],
+  ['saltport',   'tides_end',   2, 'sea' ],
+];
+
+function getConnections(tid) {
+  return ROADS
+    .filter(r => r[0] === tid || r[1] === tid)
+    .map(r => ({ town: TID[r[0]===tid ? r[1] : r[0]], days: r[2], sea: r[3]==='sea' }));
+}
+
+// ── SHIP ──────────────────────────────────────────────────────
+const ship = {
+  name: 'The Lucky Gull',
+  hold: {},           // { gid: qty }
+  capacity: 150,      // weight units (upgradeable)
+  condition: 100,     // 0–100
+  port: 'saltport',   // id of town where docked
+  upgrades: { hull: false, sails: false, reinforced: false },
+};
+function shipUsed() {
+  return Object.entries(ship.hold).reduce((s,[id,q]) => s + (GID[id]?.wt||0)*q, 0);
+}
+function shipFree() { return ship.capacity - shipUsed(); }
+function isCoastal(tid) { return TID[tid]?.coastal === true; }
+function shipHere() { return isCoastal(player.town.id) && ship.port === player.town.id; }
+
+// ── ECONOMY ───────────────────────────────────────────────────
+function getPrice(town, gid, selling = false) {
+  const g = GID[gid], s = town.sup[gid];
+  let p = Math.round(g.base * 150 / (s + 50));
+  p = Math.max(1, p);
+  if (!selling) {
+    if (town.rep >= 80) p = Math.round(p * 0.88);
+    else if (town.rep >= 60) p = Math.round(p * 0.94);
+  }
+  if (selling) p = Math.round(p * 0.72);
+  return Math.max(1, p);
+}
+function supplyLevel(town, gid) {
+  const s = town.sup[gid];
+  if (s > 140) return 'surplus';
+  if (s < 70)  return 'scarce';
+  return 'normal';
+}
+function econTick(days = 1) {
+  for (let d = 0; d < days; d++) {
+    for (const t of TOWNS) {
+      for (const g of GOODS) {
+        const diff = t.bsup[g.id] - t.sup[g.id];
+        t.sup[g.id] = Math.round(t.sup[g.id] + diff * 0.06);
+        t.sup[g.id] = Math.max(0, Math.min(300, t.sup[g.id]));
+      }
+      t.rep += (50 - t.rep) * 0.04;
+    }
+  }
+  player.day += days;
+}
+
+// ── PLAYER ────────────────────────────────────────────────────
+const player = {
+  gold: 300, day: 1, maxCarry: 50,
+  town: TOWNS[0],
+  inv: {}, log: [],
+  totalEarned: 0, tradesCount: 0,
+};
+const WIN_GOLD = 3000;
+
+function carryUsed() {
+  return Object.entries(player.inv).reduce((s,[id,q]) => s + (GID[id]?.wt||0)*q, 0);
+}
+function carryFree() { return player.maxCarry - carryUsed(); }
+
+// Effective space when buying: backpack + ship hold if ship is docked here
+function effectiveSpace() {
+  return shipHere() ? carryFree() + shipFree() : carryFree();
+}
+// Combined quantity of a good (backpack + ship hold if here)
+function totalQty(gid) {
+  return (player.inv[gid]||0) + (shipHere() ? (ship.hold[gid]||0) : 0);
+}
+
+function buyGood(town, gid, qty) {
+  const g = GID[gid], p = getPrice(town, gid, false);
+  const cost = p * qty, needed = g.wt * qty;
+  if (player.gold < cost) return { ok:false, msg:'Not enough gold.' };
+  if (effectiveSpace() < needed) return { ok:false, msg:'Not enough space.' };
+  player.gold -= cost;
+  // Fill backpack first, overflow to ship hold
+  let rem = qty;
+  const toBag = Math.min(rem, Math.floor(carryFree() / g.wt));
+  if (toBag > 0) { player.inv[gid] = (player.inv[gid]||0) + toBag; rem -= toBag; }
+  if (rem > 0 && shipHere()) { ship.hold[gid] = (ship.hold[gid]||0) + rem; rem = 0; }
+  town.sup[gid] = Math.max(0, town.sup[gid] - qty * 3);
+  town.rep = Math.min(100, town.rep + 0.5);
+  player.tradesCount++;
+  addLog(`Bought ${qty}× ${g.name} @ ${p}g = ${cost}g`, -cost);
+  return { ok:true };
+}
+
+function sellGood(town, gid, qty) {
+  const inBag = player.inv[gid]||0;
+  const inShip = shipHere() ? (ship.hold[gid]||0) : 0;
+  if (inBag + inShip < qty) return { ok:false, msg:'Not enough in inventory.' };
+  const g = GID[gid], p = getPrice(town, gid, true), rev = p * qty;
+  player.gold += rev;
+  // Draw from backpack first, then ship hold
+  let rem = qty;
+  const fromBag = Math.min(rem, inBag);
+  if (fromBag > 0) { player.inv[gid] -= fromBag; if (!player.inv[gid]) delete player.inv[gid]; rem -= fromBag; }
+  if (rem > 0 && inShip >= rem) { ship.hold[gid] -= rem; if (!ship.hold[gid]) delete ship.hold[gid]; }
+  town.sup[gid] = Math.min(300, town.sup[gid] + qty * 3);
+  town.rep = Math.min(100, town.rep + 0.5);
+  player.totalEarned += rev; player.tradesCount++;
+  addLog(`Sold ${qty}× ${g.name} @ ${p}g = ${rev}g`, rev);
+  return { ok:true };
+}
+
+function addLog(text, profit) {
+  player.log.unshift({ day: player.day, text, profit });
+  if (player.log.length > 30) player.log.pop();
+}
+
+// ── TRAVEL & EVENTS ──────────────────────────────────────────
+const trav = { to:null, daysLeft:0, totalDays:0, progress:0, from:null, sea:false };
+
+const LAND_EVENTS = [
+  { w:20, icon:'⚔', title:'Road Tax', desc:'A guard patrol blocks the road and demands payment.',
+    opts:[
+      { t:'Pay toll (20g)', fn(r){ if(player.gold>=20){player.gold-=20;r.res='Paid 20g. Safe passage.';}else{r.res='No gold! They rough you up.';} }},
+      { t:'Long way around (+1 day)', fn(r){ trav.daysLeft++;trav.totalDays++;r.res='You detoured. Longer, but free.'; }},
+    ]},
+  { w:15, icon:'📦', title:'Abandoned Cargo', desc:'A broken cart sits by the road.',
+    opts:[
+      { t:'Take what fits', fn(r){
+        const g=GOODS[Math.floor(Math.random()*GOODS.length)];
+        const qty=Math.min(Math.floor(Math.random()*4)+1,Math.floor(carryFree()/g.wt));
+        if(qty>0){player.inv[g.id]=(player.inv[g.id]||0)+qty;r.res=`Loaded ${qty}× ${g.name}.`;}
+        else r.res='No carry space.';
+      }},
+      { t:'Leave it', fn(r){ r.res='You leave it behind.'; }},
+    ]},
+  { w:20, icon:'🗺', title:"Trader's Intelligence", desc:'A fellow merchant shares market news.',
+    opts:[
+      { t:'Listen', fn(r){
+        const t=TOWNS[Math.floor(Math.random()*TOWNS.length)];
+        const g=GOODS[Math.floor(Math.random()*GOODS.length)];
+        const lv=supplyLevel(t,g.id);
+        r.res=`"${t.name} is ${lv==='scarce'?'desperately short on':lv==='surplus'?'overflowing with':'trading normally in'} ${g.name}."`;
+      }},
+    ]},
+  { w:10, icon:'💰', title:'A Good Deal', desc:'A desperate merchant offers goods cheap.',
+    opts:[
+      { t:'Buy (50g)', fn(r){
+        if(player.gold>=50){const g=GOODS[Math.floor(Math.random()*GOODS.length)];const qty=Math.min(3,Math.floor(carryFree()/g.wt));
+        if(qty>0){player.gold-=50;player.inv[g.id]=(player.inv[g.id]||0)+qty;r.res=`Got ${qty}× ${g.name} for 50g.`;}
+        else r.res='No space.';}else r.res="Can't afford it.";
+      }},
+      { t:'Decline', fn(r){ r.res='You decline.'; }},
+    ]},
+  { w:35, icon:'🌤', title:'Clear Roads', desc:'Open road, blue skies.',
+    opts:[{ t:'Press on', fn(r){ r.res='Smooth journey. Nothing eventful.'; }}]},
+];
+
+const SEA_EVENTS = [
+  { w:25, icon:'🌊', title:'Rough Seas', desc:'Heavy waves slow your progress and stress the hull.',
+    opts:[
+      { t:'Push through', fn(r){ ship.condition=Math.max(0,ship.condition-10); r.res='Fought through the waves. Hull took extra damage. (-10 condition)'; }},
+      { t:'Wait it out (+1 day)', fn(r){ trav.daysLeft++;trav.totalDays++;r.res='Anchored in calmer waters overnight. Safe but slower.'; }},
+    ]},
+  { w:20, icon:'🏴‍☠️', title:'Pirates!', desc:'A pirate vessel is closing fast. The crew is nervous.',
+    opts:[
+      { t:'Pay them off (50g)', fn(r){
+        if(player.gold>=50){player.gold-=50;r.res='Handed over 50g. They veered off.';}
+        else{
+          const gids=Object.keys({...player.inv,...ship.hold});
+          if(gids.length){const gid=gids[0];const q=Math.min(2,(player.inv[gid]||0));
+          if(q>0){player.inv[gid]-=q;if(!player.inv[gid])delete player.inv[gid];}
+          r.res=`No gold! They seized ${q>0?q+'× '+GID[gid].name:'some of your hold'}.`;}
+          else r.res='Nothing worth taking. They left.';
+        }
+      }},
+      { t:'Outrun them (risk hull)', fn(r){
+        if(Math.random()>0.45){r.res="You outran them! The Lucky Gull's sails held true.";}
+        else{ship.condition=Math.max(0,ship.condition-15);r.res='They raked your hull before you escaped. (-15 condition)';}
+      }},
+    ]},
+  { w:20, icon:'💨', title:'Fair Winds', desc:'The wind fills your sails perfectly.',
+    opts:[
+      { t:'Make the most of it', fn(r){
+        if(trav.daysLeft>1){trav.daysLeft--;r.res='Made excellent time! One less day at sea.';}
+        else r.res='Smooth sailing. Almost there.';
+      }},
+    ]},
+  { w:12, icon:'🐋', title:'Whale Sighting', desc:'A massive whale surfaces beside your vessel.',
+    opts:[{ t:'Watch in awe', fn(r){ r.res='A magnificent sight. The crew morale lifts.'; }}]},
+  { w:15, icon:'🌤', title:'Calm Seas', desc:'The ocean is glassy. A perfect day to sail.',
+    opts:[{ t:'Continue', fn(r){ r.res='Nothing but blue horizon. An easy day at sea.'; }}]},
+  { w:8, icon:'⚓', title:'Flotsam', desc:'Floating cargo from a wrecked vessel bobs nearby.',
+    opts:[
+      { t:'Recover it', fn(r){
+        const g=GOODS[Math.floor(Math.random()*GOODS.length)];
+        const qty=Math.min(3,Math.floor(shipFree()/g.wt));
+        if(qty>0){ship.hold[g.id]=(ship.hold[g.id]||0)+qty;r.res=`Recovered ${qty}× ${g.name} from the wreck!`;}
+        else r.res='No hold space. You sail past.';
+      }},
+      { t:'Leave it', fn(r){ r.res='You sail on.'; }},
+    ]},
+];
+
+let curEvent = null;
+function rollEvent(sea = false) {
+  const pool = sea ? SEA_EVENTS : LAND_EVENTS;
+  const total = pool.reduce((s,e) => s+e.w, 0);
+  let r = Math.random() * total;
+  for (const e of pool) { r -= e.w; if (r <= 0) return { ...e, opts: e.opts.map(o=>({t:o.t,fn:o.fn})), res:'' }; }
+  return null;
+}
+
+// ── MARKET UI STATE ───────────────────────────────────────────
+const mkt = { selGood:null, flashMsg:'', flashTimer:0 };
+
+// ── OVERLAYS ──────────────────────────────────────────────────
+const overlay = { inv:false, log:false };
+
+// ── FLOATING TEXT ─────────────────────────────────────────────
+const floats = [];
+function addFloat(text,x,y,color){ floats.push({text,x,y,color,life:1.8,max:1.8}); }
+function updateFloats(dt){ for(let i=floats.length-1;i>=0;i--){ floats[i].life-=dt/1000; floats[i].y-=0.4; if(floats[i].life<=0)floats.splice(i,1); } }
+function drawFloats(){ ctx.textAlign='center'; for(const f of floats){ ctx.globalAlpha=Math.max(0,f.life/f.max); ctx.fillStyle=f.color; ctx.font='bold 16px monospace'; ctx.fillText(f.text,f.x,f.y); } ctx.globalAlpha=1; ctx.textAlign='left'; }
+
+// ── UI HELPERS ────────────────────────────────────────────────
+function btn(text,x,y,w,h,bg,hov,disabled=false){
+  const over=!disabled&&mouse.x>=x&&mouse.x<x+w&&mouse.y>=y&&mouse.y<y+h;
+  ctx.fillStyle=disabled?'#1a1a22':over?hov:bg; ctx.fillRect(x,y,w,h);
+  ctx.strokeStyle=disabled?'#333':'#806010'; ctx.lineWidth=1; ctx.strokeRect(x,y,w,h);
+  ctx.fillStyle=disabled?'#444':'#eee'; ctx.font='11px monospace'; ctx.textAlign='center';
+  ctx.fillText(text,x+w/2,y+h/2+4); ctx.textAlign='left';
+  return !disabled&&over&&mouse.clicked;
+}
+function panel(x,y,w,h,title=null,tc='#daa520'){
+  ctx.fillStyle='#0a0a18'; ctx.fillRect(x,y,w,h);
+  ctx.strokeStyle='#5a4010'; ctx.lineWidth=2; ctx.strokeRect(x,y,w,h);
+  if(title){ ctx.fillStyle='#111128'; ctx.fillRect(x+2,y+2,w-4,22); ctx.strokeStyle='#3a2808'; ctx.lineWidth=1; ctx.strokeRect(x+2,y+2,w-4,22); ctx.fillStyle=tc; ctx.font='bold 13px monospace'; ctx.fillText(title,x+10,y+17); }
+}
+function supBar(sup,x,y,w=80,h=8){
+  ctx.fillStyle='#111'; ctx.fillRect(x,y,w,h);
+  const pct=Math.min(1,sup/200);
+  ctx.fillStyle=pct>0.6?'#2a7a40':pct>0.3?'#807020':'#802020';
+  ctx.fillRect(x,y,Math.round(w*pct),h); ctx.strokeStyle='#333'; ctx.lineWidth=1; ctx.strokeRect(x,y,w,h);
+}
+function repBar(rep,x,y,w=120,h=10){
+  ctx.fillStyle='#111'; ctx.fillRect(x,y,w,h);
+  ctx.fillStyle=rep>70?'#30a840':rep>40?'#a87820':'#a02020';
+  ctx.fillRect(x,y,Math.round(w*(rep/100)),h); ctx.strokeStyle='#444'; ctx.lineWidth=1; ctx.strokeRect(x,y,w,h);
+}
+function condBar(cond,x,y,w=120,h=10){
+  ctx.fillStyle='#111'; ctx.fillRect(x,y,w,h);
+  ctx.fillStyle=cond>60?'#2a7aaa':cond>30?'#a87820':'#cc2020';
+  ctx.fillRect(x,y,Math.round(w*(cond/100)),h); ctx.strokeStyle='#444'; ctx.lineWidth=1; ctx.strokeRect(x,y,w,h);
+}
+function hoverTip(lines,x,y){
+  if(!lines.length) return;
+  ctx.font='11px monospace';
+  const pw=Math.max(...lines.map(l=>ctx.measureText(l).width+20));
+  const ph=lines.length*16+10;
+  let tx=x+12,ty=y-ph-4;
+  if(tx+pw>W-4) tx=x-pw-4; if(ty<4) ty=y+16;
+  ctx.fillStyle='rgba(4,4,16,0.97)'; ctx.fillRect(tx,ty,pw,ph);
+  ctx.strokeStyle='#806010'; ctx.lineWidth=1; ctx.strokeRect(tx,ty,pw,ph);
+  lines.forEach((l,i)=>{ ctx.fillStyle=i===0?'#daa520':'#ccc'; ctx.fillText(l,tx+8,ty+14+i*16); });
+}
+
+// ── MENU ──────────────────────────────────────────────────────
+let menuT = 0;
+function drawMenu(){
+  ctx.fillStyle='#06040e'; ctx.fillRect(0,0,W,H);
+  for(let i=0;i<120;i++){
+    const sx=(i*137.5+menuT*0.05)%W,sy=(i*97.3)%(H*0.72);
+    const a=0.2+0.8*Math.abs(Math.sin(i*0.8+menuT*0.012));
+    ctx.fillStyle=`rgba(255,245,220,${a})`; ctx.fillRect(sx,sy,i%4===0?2:1,i%4===0?2:1);
+  }
+  ctx.fillStyle='#0e1820'; ctx.beginPath(); ctx.moveTo(0,H*.65);
+  [[80,H*.42],[200,H*.58],[340,H*.32],[480,H*.52],[620,H*.38],[760,H*.5],[W,H*.6],[W,H],[0,H]].forEach(([px,py])=>ctx.lineTo(px,py)); ctx.closePath(); ctx.fill();
+  ctx.fillStyle='#0c1510'; ctx.beginPath(); ctx.moveTo(0,H*.72);
+  [[120,H*.52],[260,H*.65],[400,H*.45],[540,H*.62],[680,H*.48],[W,H*.65],[W,H],[0,H]].forEach(([px,py])=>ctx.lineTo(px,py)); ctx.closePath(); ctx.fill();
+  ctx.fillStyle='#101808'; ctx.fillRect(0,H*.78,W,H*.22);
+  // Ship silhouette on the water
+  ctx.fillStyle='#1a1408';
+  ctx.beginPath(); ctx.moveTo(W*.6,H*.78); ctx.lineTo(W*.75,H*.78); ctx.lineTo(W*.74,H*.75); ctx.lineTo(W*.72,H*.75);
+  ctx.lineTo(W*.71,H*.72); ctx.lineTo(W*.70,H*.72); ctx.lineTo(W*.69,H*.75); ctx.lineTo(W*.62,H*.75); ctx.closePath(); ctx.fill();
+  ctx.textAlign='center';
+  ctx.font='bold 62px monospace'; ctx.fillStyle='rgba(0,0,0,0.65)';
+  ctx.fillText('MERCHANT',W/2+2,H*.24+2); ctx.fillText('ROADS',W/2+2,H*.24+68+2);
+  const tg=ctx.createLinearGradient(0,H*.12,0,H*.38);
+  tg.addColorStop(0,'#fff8cc'); tg.addColorStop(0.5,'#daa520'); tg.addColorStop(1,'#6a4808');
+  ctx.fillStyle=tg; ctx.fillText('MERCHANT',W/2,H*.24); ctx.fillText('ROADS',W/2,H*.24+68);
+  ctx.fillStyle='#8aaa88'; ctx.font='15px monospace'; ctx.fillText('A Trading Survival Game',W/2,H*.24+104);
+  ctx.fillStyle='#6a7860'; ctx.font='13px monospace'; ctx.fillText('Buy low. Sell high. Sail far. Build an empire.',W/2,H*.62);
+  if(Math.sin(menuT*.06)>0){ ctx.fillStyle='#daa520'; ctx.font='bold 20px monospace'; ctx.fillText('▶  CLICK OR PRESS ENTER TO START  ◀',W/2,H*.74); }
+  ctx.fillStyle='#3a3a28'; ctx.font='11px monospace';
+  ctx.fillText(`Goal: ${WIN_GOLD}g · 6 towns · 12 goods · Your ship awaits at Saltport`,W/2,H*.85);
+  ctx.fillText('Mouse to navigate · I: Inventory · L: Trade Log · ESC: Back',W/2,H*.9);
+  ctx.textAlign='left'; menuT++;
+  if(kjp['enter']||mouse.clicked) gs=GS.MAP;
+}
+
+// ── WORLD MAP RENDERING ───────────────────────────────────────
+const mapHover = { town:null };
+let noShipMsg = '';
+let noShipTimer = 0;
+
+function drawTerrain(){
+  const sky=ctx.createLinearGradient(0,0,0,H);
+  sky.addColorStop(0,'#0a1020'); sky.addColorStop(1,'#1a1808');
+  ctx.fillStyle=sky; ctx.fillRect(0,0,W,H);
+  // Plains
+  ctx.fillStyle='#152010'; ctx.beginPath(); ctx.ellipse(210,310,160,120,-0.2,0,Math.PI*2); ctx.fill();
+  ctx.fillStyle='#1a2812'; ctx.beginPath(); ctx.ellipse(200,295,130,100,-0.2,0,Math.PI*2); ctx.fill();
+  // Mountains
+  ctx.fillStyle='#181614'; ctx.beginPath(); ctx.ellipse(110,130,130,100,0.1,0,Math.PI*2); ctx.fill();
+  ctx.fillStyle='#201e1c'; ctx.beginPath(); ctx.ellipse(105,120,100,80,0.1,0,Math.PI*2); ctx.fill();
+  for(let i=0;i<5;i++){
+    const mx=50+i*40,mh=30+Math.sin(i*1.7)*20;
+    ctx.fillStyle='#2a2824'; ctx.beginPath(); ctx.moveTo(mx-22,160); ctx.lineTo(mx,160-mh); ctx.lineTo(mx+22,160); ctx.fill();
+    ctx.fillStyle='#ddd8cc'; ctx.beginPath(); ctx.moveTo(mx-6,160-mh+8); ctx.lineTo(mx,160-mh); ctx.lineTo(mx+6,160-mh+8); ctx.fill();
+  }
+  // Ocean — covers the right side including Tide's End area
+  ctx.fillStyle='#081422'; ctx.beginPath(); ctx.ellipse(700,300,200,220,0,0,Math.PI*2); ctx.fill();
+  ctx.fillStyle='#0a1830'; ctx.beginPath(); ctx.ellipse(695,295,170,190,0,0,Math.PI*2); ctx.fill();
+  ctx.fillStyle='rgba(20,70,150,0.25)'; ctx.beginPath(); ctx.ellipse(695,295,140,160,0,0,Math.PI*2); ctx.fill();
+  // Waves
+  ctx.strokeStyle='rgba(40,120,200,0.3)'; ctx.lineWidth=1;
+  for(let wy=180;wy<500;wy+=14){ ctx.beginPath(); for(let wx=590;wx<790;wx+=22){ ctx.moveTo(wx,wy); ctx.lineTo(wx+11,wy); } ctx.stroke(); }
+  // Tide's End island patch
+  ctx.fillStyle='#162018'; ctx.beginPath(); ctx.ellipse(725,390,32,22,0.2,0,Math.PI*2); ctx.fill();
+  ctx.fillStyle='#1e2c18'; ctx.beginPath(); ctx.ellipse(723,388,22,14,0.2,0,Math.PI*2); ctx.fill();
+  // Palm tree on island
+  ctx.fillStyle='#4a3010'; ctx.fillRect(720,370,3,16);
+  ctx.fillStyle='#1a5020'; ctx.beginPath(); ctx.ellipse(721,368,10,6,-0.3,0,Math.PI*2); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(726,366,8,5,0.4,0,Math.PI*2); ctx.fill();
+  // Industrial zone
+  ctx.fillStyle='#141210'; ctx.beginPath(); ctx.ellipse(520,460,130,100,0.1,0,Math.PI*2); ctx.fill();
+  for(let i=0;i<3;i++){ ctx.fillStyle='#222'; ctx.fillRect(490+i*18,400,8,30); ctx.fillStyle='rgba(60,55,50,0.4)'; ctx.beginPath(); ctx.ellipse(494+i*18,398,6,10,0,0,Math.PI*2); ctx.fill(); }
+  // Dusk market
+  ctx.fillStyle='#0e0c0a'; ctx.beginPath(); ctx.ellipse(360,350,80,65,0,0,Math.PI*2); ctx.fill();
+}
+
+function drawRoads(){
+  for(const [a,b,,type] of ROADS){
+    const ta=TID[a],tb=TID[b]; if(!ta||!tb) continue;
+    if(type==='sea'){
+      // Blue sea route
+      ctx.setLineDash([10,7]); ctx.lineWidth=2;
+      ctx.strokeStyle='rgba(0,0,0,0.4)'; ctx.beginPath(); ctx.moveTo(ta.x+2,ta.y+2); ctx.lineTo(tb.x+2,tb.y+2); ctx.stroke();
+      ctx.strokeStyle='#2060a0'; ctx.beginPath(); ctx.moveTo(ta.x,ta.y); ctx.lineTo(tb.x,tb.y); ctx.stroke();
+    } else {
+      // Brown land road
+      ctx.setLineDash([8,6]); ctx.lineWidth=2;
+      ctx.strokeStyle='rgba(0,0,0,0.5)'; ctx.beginPath(); ctx.moveTo(ta.x+2,ta.y+2); ctx.lineTo(tb.x+2,tb.y+2); ctx.stroke();
+      ctx.strokeStyle='#5a4820'; ctx.beginPath(); ctx.moveTo(ta.x,ta.y); ctx.lineTo(tb.x,tb.y); ctx.stroke();
+    }
+  }
+  ctx.setLineDash([]);
+}
+
+function drawTownNode(town){
+  const {x,y,name,biome} = town;
+  const isHere = player.town===town;
+  const isHov = mapHover.town===town;
+  const conns = getConnections(player.town.id);
+  const connInfo = conns.find(c=>c.town.id===town.id);
+  const isReachable = !!connInfo && !isHere;
+  const biomeClr = {plains:'#2a4820',mountain:'#3a3428',coast:'#1a3050',industrial:'#2a2218',dark:'#18141e',island:'#183828'}[biome]||'#1a1a18';
+  const borderClr = isHere?'#daa520':isHov&&isReachable?'#88aaff':'#6a5830';
+  const r = isHere?18:14;
+  if(isHere){ctx.shadowColor='#daa520';ctx.shadowBlur=18;}
+  ctx.fillStyle=borderClr; ctx.beginPath(); ctx.arc(x,y,r+3,0,Math.PI*2); ctx.fill();
+  ctx.fillStyle=biomeClr; ctx.beginPath(); ctx.arc(x,y,r,0,Math.PI*2); ctx.fill();
+  ctx.shadowBlur=0;
+  ctx.font='14px monospace'; ctx.textAlign='center';
+  const icons={plains:'🌾',mountain:'⛏',coast:'⚓',industrial:'🔨',dark:'🌙',island:'🏝'};
+  ctx.fillText(icons[biome]||'?',x,y+5);
+  // Ship anchor badge at ship's port
+  if(town.id===ship.port){
+    ctx.font='10px monospace'; ctx.fillStyle='rgba(0,0,0,0.7)'; ctx.fillRect(x+r-2,y-r-12,18,14);
+    ctx.fillStyle='#aaddff'; ctx.fillText('⛵',x+r+7,y-r-2);
+  }
+  ctx.fillStyle='rgba(0,0,0,0.7)'; ctx.fillRect(x-44,y+r+5,88,17);
+  ctx.fillStyle=isHere?'#daa520':isHov&&isReachable?'#aac8ff':'#c8b888';
+  ctx.font=(isHere?'bold ':'')+`11px monospace`;
+  ctx.fillText(name,x,y+r+16); ctx.textAlign='left';
+  // Travel days badge
+  if(isReachable&&connInfo){
+    const mid={(x:(player.town.x+x)/2)+0,(y:(player.town.y+y)/2)+0};
+    ctx.fillStyle='rgba(0,0,0,0.7)'; ctx.fillRect(mid.x-18,mid.y-9,36,16);
+    ctx.fillStyle=connInfo.sea?'#88ccff':'#88aaff'; ctx.font='10px monospace'; ctx.textAlign='center';
+    ctx.fillText(`${connInfo.days}d${connInfo.sea?'⛵':''}`,mid.x,mid.y+4); ctx.textAlign='left';
+  }
+  // Hover tooltip
+  if(isHov){
+    const tips=[town.name,`Specialty: ${town.spec}`,`Rep: ${Math.round(town.rep)}/100`,'','Prices:'];
+    const sells=GOODS.map(g=>({name:g.name,p:getPrice(town,g.id,true),lv:supplyLevel(town,g.id)})).filter(g=>g.lv==='scarce').slice(0,3);
+    if(sells.length) sells.forEach(s=>tips.push(`  • ${s.name}: ${s.p}g sell`));
+    else tips.push('  No standout prices.');
+    if(connInfo?.sea) tips.push('','⛵ Sea route — ship required');
+    const tx=x>W/2?x-215:x+26, ty=Math.max(10,Math.min(y-20,H-tips.length*16-20));
+    const tw=210, th=tips.length*16+12;
+    ctx.fillStyle='rgba(4,4,16,0.96)'; ctx.fillRect(tx,ty,tw,th);
+    ctx.strokeStyle='#806010'; ctx.lineWidth=1; ctx.strokeRect(tx,ty,tw,th);
+    ctx.font='11px monospace';
+    tips.forEach((l,i)=>{ ctx.fillStyle=i===0?'#daa520':l.startsWith('  •')?'#88ff88':l.includes('Sea route')?'#88ccff':'#bbb'; ctx.fillText(l,tx+8,ty+14+i*16); });
+  }
+}
+
+function drawWorldMap(){
+  drawTerrain(); drawRoads();
+  // Travel progress dot
+  if((gs===GS.TRAVEL||gs===GS.EVENT)&&trav.from&&trav.to){
+    const p=trav.progress;
+    const lx=trav.from.x+(trav.to.x-trav.from.x)*p, ly=trav.from.y+(trav.to.y-trav.from.y)*p;
+    ctx.strokeStyle='#daa52060'; ctx.lineWidth=3; ctx.setLineDash([]);
+    ctx.beginPath(); ctx.moveTo(trav.from.x,trav.from.y); ctx.lineTo(lx,ly); ctx.stroke();
+    ctx.font=trav.sea?'20px monospace':'12px monospace';
+    ctx.textAlign='center'; ctx.shadowColor='#daa520'; ctx.shadowBlur=10;
+    if(trav.sea){ ctx.fillText('⛵',lx,ly+7); } else {
+      ctx.fillStyle='#daa520'; ctx.beginPath(); ctx.arc(lx,ly,7,0,Math.PI*2); ctx.fill();
+    }
+    ctx.shadowBlur=0; ctx.textAlign='left';
+  }
+  TOWNS.forEach(t=>drawTownNode(t));
+}
+
+// ── MAP SCREEN ────────────────────────────────────────────────
+function drawMap(){
+  drawWorldMap(); drawMapHUD();
+  ctx.fillStyle='rgba(0,0,0,0.6)'; ctx.fillRect(0,H-22,W,22);
+  ctx.fillStyle='#6a6a58'; ctx.font='11px monospace';
+  ctx.fillText('Click your town to enter · Click connected town to travel · ⛵ = sea route requires ship · I: Inventory · L: Trade Log',8,H-7);
+  // No-ship message
+  if(noShipTimer>0){
+    noShipTimer--; ctx.fillStyle='rgba(180,50,30,0.9)'; ctx.fillRect(W/2-180,H/2-18,360,32);
+    ctx.strokeStyle='#ff6644'; ctx.lineWidth=1; ctx.strokeRect(W/2-180,H/2-18,360,32);
+    ctx.fillStyle='#fff'; ctx.font='12px monospace'; ctx.textAlign='center';
+    ctx.fillText(noShipMsg,W/2,H/2+2); ctx.textAlign='left';
+  }
+  mapHover.town=null;
+  for(const t of TOWNS){
+    const dx=mouse.x-t.x,dy=mouse.y-t.y;
+    if(Math.sqrt(dx*dx+dy*dy)<24){
+      mapHover.town=t;
+      if(mouse.clicked){
+        if(t===player.town){ gs=GS.TOWN; }
+        else {
+          const conn=getConnections(player.town.id).find(c=>c.town.id===t.id);
+          if(conn){
+            if(conn.sea&&ship.port!==player.town.id){
+              noShipMsg=`Ship is docked at ${TID[ship.port].name} — sail there first.`;
+              noShipTimer=160;
+            } else {
+              const days=Math.max(1,conn.days-(conn.sea&&ship.upgrades.sails?1:0));
+              startTravel(t,days,conn.sea);
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+function drawMapHUD(){
+  ctx.fillStyle='rgba(0,0,0,0.78)'; ctx.fillRect(0,0,W,38);
+  ctx.strokeStyle='#3a2808'; ctx.lineWidth=1; ctx.strokeRect(0,0,W,38);
+  ctx.fillStyle='#daa520'; ctx.font='bold 13px monospace'; ctx.fillText(`Day ${player.day}`,10,23);
+  ctx.fillStyle='#ffdd66'; ctx.fillText(`Gold: ${player.gold}g`,78,23);
+  ctx.fillStyle='#aac'; ctx.fillText(`Bag: ${carryUsed()}/${player.maxCarry}`,200,23);
+  // Ship condition in HUD
+  ctx.fillStyle='#88ccff'; ctx.fillText('⛵',310,23);
+  ctx.fillStyle=ship.condition>60?'#88ccff':ship.condition>30?'#ddaa44':'#ff6644';
+  ctx.fillText(`${Math.round(ship.condition)}%`,326,23);
+  if(ship.condition<20){ ctx.fillStyle='#ff4444'; ctx.font='bold 11px monospace'; ctx.fillText('NEEDS REPAIR',366,23); }
+  ctx.fillStyle='#88cc88'; ctx.font='13px monospace'; ctx.fillText(`@ ${player.town.name}`,ship.condition<20?480:370,23);
+  // Goal bar
+  const pct=Math.min(1,player.gold/WIN_GOLD);
+  ctx.fillStyle='#222'; ctx.fillRect(W-205,8,150,14);
+  ctx.fillStyle='#3a8a30'; ctx.fillRect(W-205,8,Math.round(150*pct),14);
+  ctx.strokeStyle='#806010'; ctx.lineWidth=1; ctx.strokeRect(W-205,8,150,14);
+  ctx.fillStyle='#daa520'; ctx.font='10px monospace'; ctx.textAlign='center';
+  ctx.fillText(`Goal: ${player.gold}/${WIN_GOLD}g`,W-205+75,19); ctx.textAlign='left';
+  if(btn('[I]',W-50,7,26,24,'#1a1a30','#2a2a48')) overlay.inv=true;
+  if(btn('[L]',W-80,7,26,24,'#1a2010','#2a3020')) overlay.log=true;
+}
+
+// ── TOWN SCREEN ───────────────────────────────────────────────
+function drawTown(){
+  drawWorldMap(); drawMapHUD();
+  const t=player.town;
+  const coastal=t.coastal;
+  const bx=170,by=65,bw=460,bh=coastal?490:440;
+  panel(bx,by,bw,bh,`  ${t.name}`);
+  // Description
+  ctx.fillStyle='#9a9888'; ctx.font='italic 12px monospace';
+  const words=t.desc.split(' '); let line='',cy=by+44;
+  for(const w of words){ const test=line+w+' '; if(ctx.measureText(test).width>bw-28&&line){ctx.fillText(line,bx+12,cy);line=w+' ';cy+=17;}else line=test; }
+  ctx.fillText(line,bx+12,cy); cy+=24;
+  ctx.fillStyle='#6a6050'; ctx.font='11px monospace'; ctx.fillText(`Specialty: ${t.spec}`,bx+12,cy); cy+=17;
+  ctx.fillStyle='#888'; ctx.fillText('Reputation:',bx+12,cy+9); repBar(t.rep,bx+105,cy,140,12);
+  ctx.fillStyle='#aaa'; ctx.font='10px monospace'; ctx.fillText(`${Math.round(t.rep)}/100`,bx+252,cy+9); cy+=28;
+  // Ship status panel (coastal towns only)
+  if(coastal){
+    ctx.fillStyle='#0c1a28'; ctx.fillRect(bx+8,cy,bw-16,78); ctx.strokeStyle='#1a4060'; ctx.lineWidth=1; ctx.strokeRect(bx+8,cy,bw-16,78);
+    ctx.fillStyle='#88ccff'; ctx.font='bold 12px monospace'; ctx.fillText(`⛵  ${ship.name}`,bx+16,cy+16); cy+=20;
+    ctx.fillStyle='#888'; ctx.font='11px monospace';
+    ctx.fillText(`Condition:`,bx+16,cy+10); condBar(ship.condition,bx+100,cy,140,12);
+    ctx.fillStyle=ship.condition>60?'#88ccff':ship.condition>30?'#ddaa44':'#ff6644';
+    ctx.font='10px monospace'; ctx.fillText(`${Math.round(ship.condition)}%`,bx+248,cy+10); cy+=22;
+    ctx.fillStyle='#888'; ctx.font='11px monospace';
+    ctx.fillText(`Hold: ${shipUsed()}/${ship.capacity}wt used`,bx+16,cy+10);
+    const holdItems=Object.keys(ship.hold).filter(k=>ship.hold[k]>0);
+    if(holdItems.length){ ctx.fillStyle='#aac'; holdItems.slice(0,4).forEach((gid,i)=>{ ctx.fillStyle=GID[gid].clr; ctx.fillText(`${GID[gid].name}×${ship.hold[gid]}`,bx+16+(i%2)*220,cy+22+(Math.floor(i/2)*13)); }); }
+    else { ctx.fillStyle='#446'; ctx.fillText('(hold empty)',bx+16,cy+22); }
+    cy+=40;
+    if(ship.port!==t.id){ ctx.fillStyle='#aa6644'; ctx.font='11px monospace'; ctx.fillText(`⚠ Ship is docked at ${TID[ship.port].name}`,bx+16,cy); cy+=16; }
+  } else cy+=4;
+  // Quick prices (2 columns of 6)
+  ctx.fillStyle='#daa520'; ctx.font='bold 11px monospace'; ctx.fillText('Market Prices (Buy / Sell)',bx+12,cy); cy+=14;
+  let col=0, priceStartY=cy;
+  for(let i=0;i<GOODS.length;i++){
+    const g=GOODS[i], bp=getPrice(t,g.id,false), sp=getPrice(t,g.id,true), lv=supplyLevel(t,g.id);
+    ctx.fillStyle=g.clr; ctx.fillRect(bx+12+col*226,cy,7,7);
+    ctx.fillStyle=lv==='scarce'?'#ff9999':lv==='surplus'?'#99ff99':'#ccc';
+    ctx.font='10px monospace'; ctx.fillText(`${g.name}: ${bp}/${sp}g`,bx+22+col*226,cy+7);
+    cy+=13;
+    if(i===5){ cy=priceStartY; col=1; }
+  }
+  cy=priceStartY+13*6+6;
+  // Buttons
+  const bby=by+bh-44;
+  if(btn('Visit Market',bx+10,bby,118,32,'#1a3018','#2a5028')) gs=GS.MARKET;
+  if(coastal&&shipHere()&&btn('Ship Hold',bx+138,bby,100,32,'#0c2030','#1a3a50')) gs=GS.SHIP_HOLD;
+  if(t.id==='saltport'&&btn('Shipyard',bx+248,bby,90,32,'#1a2030','#2a3048')) gs=GS.SHIPYARD;
+  const restX=coastal?bx+348:bx+148;
+  if(btn('Rest 1d',restX,bby,80,32,'#1a1a30','#2a2a48')){ econTick(1); t.rep=Math.min(100,t.rep+3); addLog('Rested 1 day.',0); addFloat('+1 day',bx+250,bby-20,'#aac'); }
+  if(btn('Map',restX+90,bby,60,32,'#1a1818','#302828')) gs=GS.MAP;
+  if(btn('✕',bx+bw-28,by+4,22,20,'#221010','#441818')) gs=GS.MAP;
+}
+
+// ── MARKET SCREEN ─────────────────────────────────────────────
+function drawMarket(){
+  const t=player.town;
+  const coastal=shipHere();
+  ctx.fillStyle='#060610'; ctx.fillRect(0,0,W,H);
+  // Header
+  ctx.fillStyle='#0c0c1e'; ctx.fillRect(0,0,W,38); ctx.strokeStyle='#3a2808'; ctx.lineWidth=1; ctx.strokeRect(0,0,W,38);
+  ctx.fillStyle='#daa520'; ctx.font='bold 14px monospace'; ctx.fillText(`Market — ${t.name}`,10,24);
+  ctx.fillStyle='#ffdd66'; ctx.font='12px monospace'; ctx.fillText(`Gold: ${player.gold}g`,250,24);
+  if(coastal){
+    ctx.fillStyle='#aac'; ctx.fillText(`Bag: ${carryUsed()}/${player.maxCarry}`,370,24);
+    ctx.fillStyle='#88ccff'; ctx.fillText(`Ship: ${shipUsed()}/${ship.capacity}`,490,24);
+    ctx.fillStyle='#88ee88'; ctx.fillText(`Free: ${effectiveSpace()}wt`,620,24);
+  } else {
+    ctx.fillStyle=carryUsed()>player.maxCarry*.8?'#ff8888':'#aac';
+    ctx.fillText(`Carry: ${carryUsed()}/${player.maxCarry}  (${carryFree()} free)`,370,24);
+  }
+  if(btn('← Back',W-90,6,80,26,'#221010','#441818')){ mkt.selGood=null; gs=GS.TOWN; }
+  // Column headers
+  const cols={name:8,sup:170,bp:268,sp:336,inv:405,act:474};
+  ctx.fillStyle='#6a5820'; ctx.fillRect(0,38,W,18);
+  ctx.fillStyle='#aaa'; ctx.font='10px monospace';
+  ['GOOD','SUPPLY','BUY@','SELL@',coastal?'BAG+SHIP':'CARRYING','ACTION'].forEach((h,i)=>{
+    ctx.fillText(h,[cols.name,cols.sup,cols.bp,cols.sp,cols.inv,cols.act][i],50);
+  });
+  const rowH=46;
+  let hovTip=null;
+  for(let i=0;i<GOODS.length;i++){
+    const g=GOODS[i],ry=56+i*rowH;
+    const inBag=player.inv[g.id]||0, inShipHold=coastal?ship.hold[g.id]||0:0;
+    const total=inBag+inShipHold;
+    const lv=supplyLevel(t,g.id), bp=getPrice(t,g.id,false), sp=getPrice(t,g.id,true);
+    ctx.fillStyle=i%2===0?'#0a0a1a':'#0c0c20'; ctx.fillRect(0,ry,W,rowH);
+    // Hover
+    if(mouse.y>=ry&&mouse.y<ry+rowH){
+      ctx.fillStyle='rgba(255,255,255,0.03)'; ctx.fillRect(0,ry,W,rowH);
+      if(mouse.clicked) mkt.selGood=(mkt.selGood===g.id)?null:g.id;
+      const tipLines=[`${g.name} — all town prices:`];
+      for(const tw of TOWNS){ const tbp=getPrice(tw,g.id,false),tsp=getPrice(tw,g.id,true); tipLines.push(`${tw.name}: buy ${tbp}g / sell ${tsp}g${tw.id===t.id?' ← HERE':tw.coastal?' ⛵':''}`); }
+      tipLines.push('',`Wt: ${g.wt}/unit  ${g.desc}`);
+      hovTip={lines:tipLines,x:mouse.x,y:mouse.y};
+    }
+    ctx.fillStyle=g.clr; ctx.fillRect(cols.name,ry+17,10,10);
+    ctx.fillStyle='#ddd'; ctx.font='12px monospace'; ctx.fillText(g.name,cols.name+14,ry+27);
+    supBar(t.sup[g.id],cols.sup,ry+16,85,10);
+    ctx.fillStyle=lv==='scarce'?'#ff8888':lv==='surplus'?'#88dd88':'#888'; ctx.font='9px monospace'; ctx.fillText(lv,cols.sup,ry+37);
+    ctx.fillStyle=lv==='surplus'?'#88ee88':lv==='scarce'?'#ff8888':'#ddd'; ctx.font='bold 13px monospace'; ctx.fillText(`${bp}g`,cols.bp,ry+27);
+    ctx.fillStyle=lv==='scarce'?'#88ee88':'#aaa'; ctx.font='bold 13px monospace'; ctx.fillText(`${sp}g`,cols.sp,ry+27);
+    // Inventory
+    ctx.fillStyle=total>0?'#ffdd66':'#444'; ctx.font='bold 12px monospace';
+    ctx.fillText(total>0?`×${total}`:'—',cols.inv,ry+24);
+    if(coastal&&inShipHold>0){ ctx.fillStyle='#88ccff'; ctx.font='9px monospace'; ctx.fillText(`(${inBag}bag+${inShipHold}ship)`,cols.inv,ry+36); }
+    else if(inBag>0){ ctx.fillStyle='#666'; ctx.font='9px monospace'; ctx.fillText(`${inBag*g.wt}wt`,cols.inv,ry+36); }
+    // Buttons
+    const avail=effectiveSpace(), canBuy=player.gold>=bp&&avail>=g.wt, canSell=total>0;
+    if(btn('Buy 1',cols.act,ry+6,50,16,canBuy?'#1a3018':'#111',canBuy?'#2a5028':'#111',!canBuy)){
+      if(buyGood(t,g.id,1).ok) addFloat(`-${bp}g`,cols.act+25,ry,'#ff9966');
+    }
+    const canBuy5=canBuy&&player.gold>=bp*5&&avail>=g.wt*5;
+    if(btn('Buy 5',cols.act+54,ry+6,50,16,canBuy5?'#1a3018':'#111',canBuy5?'#2a5028':'#111',!canBuy5)){
+      const q=Math.min(5,Math.floor(player.gold/bp),Math.floor(avail/g.wt));
+      if(q>0){buyGood(t,g.id,q);addFloat(`-${bp*q}g`,cols.act+79,ry,'#ff9966');}
+    }
+    if(btn('Sell 1',cols.act+108,ry+6,52,16,canSell?'#2a1010':'#111',canSell?'#4a1818':'#111',!canSell)){
+      if(sellGood(t,g.id,1).ok) addFloat(`+${sp}g`,cols.act+134,ry,'#88ee88');
+    }
+    if(btn('Sell All',cols.act+164,ry+6,58,16,canSell?'#2a1010':'#111',canSell?'#4a1818':'#111',!canSell)){
+      if(canSell){sellGood(t,g.id,total);addFloat(`+${sp*total}g`,cols.act+193,ry,'#88ee88');}
+    }
+  }
+  ctx.strokeStyle='#1a1a28'; ctx.lineWidth=1;
+  for(let i=0;i<=GOODS.length;i++){ const ry=56+i*rowH; ctx.beginPath(); ctx.moveTo(0,ry); ctx.lineTo(W,ry); ctx.stroke(); }
+  const by2=56+GOODS.length*rowH+2;
+  ctx.fillStyle='#0a0a18'; ctx.fillRect(0,by2,W,H-by2);
+  ctx.strokeStyle='#3a2808'; ctx.lineWidth=1; ctx.strokeRect(0,by2,W,H-by2);
+  ctx.fillStyle='#666'; ctx.font='11px monospace';
+  ctx.fillText(coastal?'At a coastal port: backpack fills first, then ship hold. Sell draws from both.':'Hover a row to compare prices across all towns.',8,by2+14);
+  if(hovTip) hoverTip(hovTip.lines,hovTip.x,hovTip.y);
+  drawFloats();
+}
+
+// ── SHIP HOLD MANAGEMENT ──────────────────────────────────────
+function drawShipHold(){
+  ctx.fillStyle='rgba(0,0,0,0.82)'; ctx.fillRect(0,0,W,H);
+  const bx=30,by=55,bw=740,bh=510;
+  panel(bx,by,bw,bh,`  ${ship.name} — Cargo Hold Management`,'#88ccff');
+  // Divider
+  const mid=bx+bw/2;
+  ctx.strokeStyle='#1a3a50'; ctx.lineWidth=1; ctx.beginPath(); ctx.moveTo(mid,by+28); ctx.lineTo(mid,by+bh-10); ctx.stroke();
+  // Left: Backpack
+  ctx.fillStyle='#daa520'; ctx.font='bold 12px monospace'; ctx.fillText(`Backpack  ${carryUsed()}/${player.maxCarry}wt`,bx+12,by+44);
+  const bpPct=carryUsed()/player.maxCarry; ctx.fillStyle='#111'; ctx.fillRect(bx+12,by+48,340,7);
+  ctx.fillStyle=bpPct>0.8?'#cc4020':'#2a6a40'; ctx.fillRect(bx+12,by+48,Math.round(340*bpPct),7);
+  ctx.strokeStyle='#333'; ctx.lineWidth=1; ctx.strokeRect(bx+12,by+48,340,7);
+  // Right: Ship hold
+  ctx.fillStyle='#88ccff'; ctx.font='bold 12px monospace'; ctx.fillText(`Ship Hold  ${shipUsed()}/${ship.capacity}wt`,mid+12,by+44);
+  const shPct=shipUsed()/ship.capacity; ctx.fillStyle='#111'; ctx.fillRect(mid+12,by+48,340,7);
+  ctx.fillStyle=shPct>0.8?'#cc4020':'#1a5a88'; ctx.fillRect(mid+12,by+48,Math.round(340*shPct),7);
+  ctx.strokeStyle='#333'; ctx.lineWidth=1; ctx.strokeRect(mid+12,by+48,340,7);
+  let cy=by+66;
+  // Headers
+  ctx.fillStyle='#666'; ctx.font='10px monospace';
+  ctx.fillText('GOOD',bx+12,cy); ctx.fillText('QTY',bx+155,cy); ctx.fillText('→ LOAD',bx+200,cy);
+  ctx.fillText('GOOD',mid+12,cy); ctx.fillText('QTY',mid+155,cy); ctx.fillText('← UNLOAD',mid+200,cy); cy+=14;
+  const rowH=28;
+  // Backpack items
+  const bpItems=GOODS.filter(g=>(player.inv[g.id]||0)>0);
+  if(!bpItems.length){ ctx.fillStyle='#444'; ctx.font='11px monospace'; ctx.fillText('Backpack empty.',bx+12,cy+14); }
+  else bpItems.forEach((g,i)=>{
+    const ry=cy+i*rowH;
+    ctx.fillStyle=g.clr; ctx.fillRect(bx+12,ry+6,8,8);
+    ctx.fillStyle='#ccc'; ctx.font='11px monospace'; ctx.fillText(g.name,bx+24,ry+14);
+    ctx.fillStyle='#ffdd66'; ctx.fillText(`×${player.inv[g.id]}`,bx+155,ry+14);
+    const canLoad1=shipFree()>=g.wt, canLoadAll=canLoad1;
+    if(btn('→1',bx+200,ry+2,36,22,canLoad1?'#0c2030':'#111',canLoad1?'#1a3a50':'#111',!canLoad1)){
+      if(canLoad1){ player.inv[g.id]--; if(!player.inv[g.id])delete player.inv[g.id]; ship.hold[g.id]=(ship.hold[g.id]||0)+1; }
+    }
+    if(btn('→All',bx+240,ry+2,44,22,canLoadAll?'#0c2030':'#111',canLoadAll?'#1a3a50':'#111',!canLoadAll)){
+      const qty=Math.min(player.inv[g.id]||0,Math.floor(shipFree()/g.wt));
+      if(qty>0){ player.inv[g.id]-=qty; if(!player.inv[g.id])delete player.inv[g.id]; ship.hold[g.id]=(ship.hold[g.id]||0)+qty; }
+    }
+  });
+  // Ship hold items
+  const shItems=GOODS.filter(g=>(ship.hold[g.id]||0)>0);
+  if(!shItems.length){ ctx.fillStyle='#446'; ctx.font='11px monospace'; ctx.fillText('Hold empty.',mid+12,cy+14); }
+  else shItems.forEach((g,i)=>{
+    const ry=cy+i*rowH;
+    ctx.fillStyle=g.clr; ctx.fillRect(mid+12,ry+6,8,8);
+    ctx.fillStyle='#ccc'; ctx.font='11px monospace'; ctx.fillText(g.name,mid+24,ry+14);
+    ctx.fillStyle='#88ccff'; ctx.fillText(`×${ship.hold[g.id]}`,mid+155,ry+14);
+    const canUnload1=carryFree()>=g.wt;
+    if(btn('←1',mid+200,ry+2,36,22,canUnload1?'#1a1a30':'#111',canUnload1?'#2a2a48':'#111',!canUnload1)){
+      if(canUnload1){ ship.hold[g.id]--; if(!ship.hold[g.id])delete ship.hold[g.id]; player.inv[g.id]=(player.inv[g.id]||0)+1; }
+    }
+    if(btn('←All',mid+240,ry+2,44,22,canUnload1?'#1a1a30':'#111',canUnload1?'#2a2a48':'#111',!canUnload1)){
+      const qty=Math.min(ship.hold[g.id]||0,Math.floor(carryFree()/g.wt));
+      if(qty>0){ ship.hold[g.id]-=qty; if(!ship.hold[g.id])delete ship.hold[g.id]; player.inv[g.id]=(player.inv[g.id]||0)+qty; }
+    }
+  });
+  if(btn('Done',bx+bw/2-50,by+bh-38,100,30,'#1a2030','#2a3048')) gs=GS.TOWN;
+  ctx.fillStyle='#556'; ctx.font='11px monospace'; ctx.textAlign='center';
+  ctx.fillText('Goods in ship hold travel with you by sea. Land travel: only backpack comes with you.',W/2,by+bh-8); ctx.textAlign='left';
+}
+
+// ── SHIPYARD ──────────────────────────────────────────────────
+function drawShipyard(){
+  ctx.fillStyle='rgba(0,0,0,0.82)'; ctx.fillRect(0,0,W,H);
+  const bx=160,by=80,bw=480,bh=430;
+  panel(bx,by,bw,bh,'  Saltport Shipyard','#88ccff');
+  ctx.fillStyle='#88ccff'; ctx.font='bold 16px monospace'; ctx.textAlign='center';
+  ctx.fillText(`⛵  ${ship.name}`,W/2,by+50); ctx.textAlign='left';
+  ctx.fillStyle='#888'; ctx.font='11px monospace'; ctx.fillText('Condition:',bx+20,by+74);
+  condBar(ship.condition,bx+110,by+64,bw-140,16);
+  ctx.fillStyle=ship.condition>60?'#88ccff':ship.condition>30?'#ddaa44':'#ff4444';
+  ctx.font='bold 12px monospace'; ctx.fillText(`${Math.round(ship.condition)}/100`,bx+bw-70,by+76);
+  ctx.fillStyle='#888'; ctx.font='11px monospace';
+  ctx.fillText(`Capacity: ${ship.capacity}wt  (${shipUsed()}wt loaded)`,bx+20,by+100);
+  ctx.fillText(`Upgrades: Hull:${ship.upgrades.hull?'✓':'✗'}  Sails:${ship.upgrades.sails?'✓':'✗'}  Reinforced:${ship.upgrades.reinforced?'✓':'✗'}`,bx+20,by+116);
+  // Repair
+  const repairCost=Math.round((100-ship.condition)*2);
+  const needRepair=ship.condition<100;
+  ctx.fillStyle='#daa520'; ctx.font='bold 13px monospace'; ctx.fillText('── Repair ──',bx+20,by+148);
+  ctx.fillStyle='#aaa'; ctx.font='11px monospace';
+  ctx.fillText(needRepair?`Restore to full condition. Cost: ${repairCost}g`:'Ship is in perfect condition.',bx+20,by+166);
+  if(needRepair){ if(btn(`Repair (${repairCost}g)`,bx+20,by+172,160,28,player.gold>=repairCost?'#0a2a1a':'#1a1a1a',player.gold>=repairCost?'#1a4a2a':'#1a1a1a',player.gold<repairCost)){ player.gold-=repairCost; ship.condition=100; addLog(`Repaired ship for ${repairCost}g.`,-repairCost); addFloat('Ship repaired!',W/2,H/2,'#88ccff'); } }
+  // Upgrades
+  ctx.fillStyle='#daa520'; ctx.font='bold 13px monospace'; ctx.fillText('── Upgrades ──',bx+20,by+218);
+  const upgrades=[
+    { key:'hull',    label:'Reinforced Hull',  desc:'+80 cargo capacity (150→230wt)',      cost:500,  done:ship.upgrades.hull },
+    { key:'sails',   label:'Speed Sails',      desc:'-1 day on all sea routes',             cost:600,  done:ship.upgrades.sails },
+    { key:'reinforced',label:'Iron Cladding',  desc:'No condition loss at sea',             cost:800,  done:ship.upgrades.reinforced },
+  ];
+  upgrades.forEach((u,i)=>{
+    const uy=by+234+i*58;
+    ctx.fillStyle=u.done?'#0c1e0c':'#0c0c1e'; ctx.fillRect(bx+16,uy,bw-32,50);
+    ctx.strokeStyle=u.done?'#2a5a2a':'#2a2a5a'; ctx.lineWidth=1; ctx.strokeRect(bx+16,uy,bw-32,50);
+    ctx.fillStyle=u.done?'#88cc88':'#daa520'; ctx.font='bold 12px monospace'; ctx.fillText(u.done?`✓ ${u.label} (installed)`:`${u.label} — ${u.cost}g`,bx+26,uy+16);
+    ctx.fillStyle='#888'; ctx.font='11px monospace'; ctx.fillText(u.desc,bx+26,uy+32);
+    if(!u.done){
+      const canAfford=player.gold>=u.cost;
+      if(btn(`Buy (${u.cost}g)`,bx+bw-130,uy+12,110,26,canAfford?'#1a1a30':'#111',canAfford?'#2a2a50':'#111',!canAfford)){
+        player.gold-=u.cost;
+        ship.upgrades[u.key]=true;
+        if(u.key==='hull') ship.capacity=230;
+        addLog(`Bought ${u.label} for ${u.cost}g.`,-u.cost);
+        addFloat(u.label+' installed!',W/2,H/2,'#88ccff');
+      }
+    }
+  });
+  if(btn('← Back',bx+bw-100,by+6,90,22,'#221010','#441818')) gs=GS.TOWN;
+}
+
+// ── TRAVEL SCREEN ─────────────────────────────────────────────
+let travAnimT=0;
+function startTravel(dest,days,sea=false){
+  trav.from=player.town; trav.to=dest;
+  trav.daysLeft=days; trav.totalDays=days;
+  trav.progress=0; trav.sea=sea; travAnimT=0;
+  gs=GS.TRAVEL;
+}
+function drawTravel(dt){
+  drawWorldMap(); drawMapHUD(); travAnimT+=dt;
+  const targetProg=1-trav.daysLeft/trav.totalDays;
+  trav.progress+=(targetProg-trav.progress)*0.005*dt;
+  const bx=250,by=195,bw=300,bh=205;
+  panel(bx,by,bw,bh,trav.sea?`  ⛵ Sailing to ${trav.to.name}`:`  Travelling to ${trav.to.name}`);
+  ctx.fillStyle='#daa520'; ctx.font='13px monospace';
+  ctx.fillText(`From: ${trav.from.name}`,bx+12,by+46);
+  ctx.fillText(`Days remaining: ${trav.daysLeft}`,bx+12,by+63);
+  if(trav.sea){ ctx.fillStyle=ship.condition>30?'#88ccff':'#ff8866'; ctx.fillText(`Hull: ${Math.round(ship.condition)}%`,bx+12,by+80); }
+  ctx.fillStyle='#111'; ctx.fillRect(bx+12,by+(trav.sea?90:78),bw-24,12);
+  ctx.fillStyle=trav.sea?'#2060a0':'#2a5a88';
+  ctx.fillRect(bx+12,by+(trav.sea?90:78),Math.round((bw-24)*(1-trav.daysLeft/trav.totalDays)),12);
+  ctx.strokeStyle='#444'; ctx.lineWidth=1; ctx.strokeRect(bx+12,by+(trav.sea?90:78),bw-24,12);
+  ctx.fillStyle='#666'; ctx.font='10px monospace'; ctx.fillText(trav.sea?'Cargo in hold:':'Carrying:',bx+12,by+118);
+  const items=trav.sea?Object.entries(ship.hold):Object.entries(player.inv);
+  let ci=0; items.filter(([,q])=>q>0).forEach(([gid,q])=>{ const g=GID[gid]; ctx.fillStyle=g.clr; ctx.font='10px monospace'; ctx.fillText(`${g.name}×${q}`,bx+12+(ci%2)*140,by+130+Math.floor(ci/2)*13); ci++; });
+  if(!ci){ ctx.fillStyle='#444'; ctx.fillText(trav.sea?'(empty hold)':'(empty bags)',bx+12,by+130); }
+  if(btn('Continue Journey',bx+50,by+bh-38,200,28,'#1a2a18','#2a4028')) advanceTravel();
+  drawFloats();
+}
+function advanceTravel(){
+  if(trav.daysLeft<=0) return;
+  econTick(1); trav.daysLeft--;
+  if(trav.sea&&!ship.upgrades.reinforced) ship.condition=Math.max(0,ship.condition-5);
+  const evtChance=trav.sea?0.38:0.40;
+  if(Math.random()<evtChance){ curEvent=rollEvent(trav.sea); curEvent.res=''; gs=GS.EVENT; }
+  else if(trav.daysLeft===0) arriveAtDestination();
+}
+function arriveAtDestination(){
+  player.town=trav.to; trav.progress=1;
+  if(trav.sea) ship.port=trav.to.id;
+  addLog(`Arrived in ${trav.to.name} on day ${player.day}.`,0);
+  addFloat(`Arrived: ${trav.to.name}`,W/2,H/2,'#daa520');
+  gs=GS.MAP;
+  if(player.gold>=WIN_GOLD) gs=GS.WIN;
+}
+
+// ── EVENT SCREEN ──────────────────────────────────────────────
+function drawEvent(){
+  drawWorldMap();
+  if(!curEvent){ gs=GS.TRAVEL; return; }
+  const bx=175,by=135,bw=450,bh=310;
+  ctx.fillStyle='rgba(0,0,0,0.62)'; ctx.fillRect(0,0,W,H);
+  panel(bx,by,bw,bh,`  Event — ${curEvent.title}`,trav.sea?'#88ccff':'#daa520');
+  ctx.font='30px monospace'; ctx.textAlign='center'; ctx.fillText(curEvent.icon,W/2,by+68); ctx.textAlign='left';
+  ctx.fillStyle='#c8c0a8'; ctx.font='13px monospace';
+  let cy=by+88,dline='';
+  curEvent.desc.split(' ').forEach(w=>{ const test=dline+w+' '; if(ctx.measureText(test).width>bw-28&&dline){ctx.fillText(dline,bx+14,cy);dline=w+' ';cy+=17;}else dline=test; });
+  ctx.fillText(dline,bx+14,cy); cy+=26;
+  if(curEvent.res){
+    ctx.fillStyle='#88dd88'; ctx.font='italic 12px monospace'; ctx.fillText(curEvent.res,bx+14,cy); cy+=28;
+    if(btn('Continue Journey',bx+115,by+bh-44,220,32,'#1a2a18','#2a4028')){ if(trav.daysLeft<=0) arriveAtDestination(); else gs=GS.TRAVEL; }
+  } else {
+    curEvent.opts.forEach((opt,i)=>{ if(btn(opt.t,bx+14,cy+i*38,bw-28,30,'#1a1a2a','#2a2a44')) opt.fn(curEvent); });
+  }
+}
+
+// ── INVENTORY OVERLAY ─────────────────────────────────────────
+function drawInventoryOverlay(){
+  const bx=140,by=65,bw=520,bh=470;
+  ctx.fillStyle='rgba(0,0,0,0.75)'; ctx.fillRect(0,0,W,H);
+  panel(bx,by,bw,bh,'  Inventory');
+  ctx.fillStyle='#ffdd66'; ctx.font='14px monospace'; ctx.fillText(`Gold: ${player.gold}g`,bx+12,by+44);
+  ctx.fillStyle='#aac'; ctx.fillText(`Bag: ${carryUsed()}/${player.maxCarry}  Ship: ${shipUsed()}/${ship.capacity}`,bx+160,by+44);
+  // Bag bar
+  const bpPct=carryUsed()/player.maxCarry;
+  ctx.fillStyle='#111'; ctx.fillRect(bx+12,by+50,bw-24,7);
+  ctx.fillStyle=bpPct>0.8?'#cc4020':'#2a6a40'; ctx.fillRect(bx+12,by+50,Math.round((bw-24)*bpPct),7);
+  ctx.strokeStyle='#333'; ctx.lineWidth=1; ctx.strokeRect(bx+12,by+50,bw-24,7);
+  // Two-column display: backpack left, ship hold right
+  const mid=bx+bw/2+10;
+  ctx.strokeStyle='#2a2a3a'; ctx.lineWidth=1; ctx.beginPath(); ctx.moveTo(mid-10,by+62); ctx.lineTo(mid-10,by+bh-30); ctx.stroke();
+  ctx.fillStyle='#daa520'; ctx.font='bold 11px monospace'; ctx.fillText('BACKPACK',bx+12,by+72);
+  ctx.fillStyle='#88ccff'; ctx.fillText(`SHIP HOLD (${TID[ship.port]?.name||'?'})`,mid,by+72);
+  // Backpack items
+  let cy=by+86;
+  const bpItems=Object.entries(player.inv).filter(([,q])=>q>0);
+  if(!bpItems.length){ ctx.fillStyle='#444'; ctx.font='11px monospace'; ctx.fillText('Empty.',bx+12,cy+10); }
+  let bpTotal=0;
+  bpItems.forEach(([gid,q])=>{ const g=GID[gid]; ctx.fillStyle=g.clr; ctx.fillRect(bx+12,cy+2,8,8); ctx.fillStyle='#ccc'; ctx.font='11px monospace'; ctx.fillText(`${g.name} ×${q}  ${g.wt*q}wt`,bx+24,cy+10); bpTotal+=g.wt*q; cy+=18; });
+  if(bpItems.length){ ctx.fillStyle='#888'; ctx.font='10px monospace'; ctx.fillText(`Total: ${bpTotal}wt`,bx+12,cy+8); }
+  // Ship hold items
+  cy=by+86;
+  const shItems=Object.entries(ship.hold).filter(([,q])=>q>0);
+  if(!shItems.length){ ctx.fillStyle='#446'; ctx.font='11px monospace'; ctx.fillText('Hold empty.',mid,cy+10); }
+  let shTotal=0;
+  shItems.forEach(([gid,q])=>{ const g=GID[gid]; ctx.fillStyle=g.clr; ctx.fillRect(mid,cy+2,8,8); ctx.fillStyle='#ccc'; ctx.font='11px monospace'; ctx.fillText(`${g.name} ×${q}  ${g.wt*q}wt`,mid+12,cy+10); shTotal+=g.wt*q; cy+=18; });
+  if(shItems.length){ ctx.fillStyle='#557'; ctx.font='10px monospace'; ctx.fillText(`Total: ${shTotal}wt`,mid,cy+8); }
+  if(btn('Close [I]',bx+bw-100,by+6,88,22,'#221010','#441818')) overlay.inv=false;
+}
+
+// ── TRADE LOG OVERLAY ─────────────────────────────────────────
+function drawLogOverlay(){
+  const bx=130,by=65,bw=540,bh=460;
+  ctx.fillStyle='rgba(0,0,0,0.75)'; ctx.fillRect(0,0,W,H);
+  panel(bx,by,bw,bh,'  Trade Log');
+  ctx.fillStyle='#888'; ctx.font='11px monospace';
+  ctx.fillText(`Total earned: ${player.totalEarned}g  ·  Trades: ${player.tradesCount}  ·  Day: ${player.day}`,bx+12,by+40);
+  let cy=by+56;
+  if(!player.log.length){ ctx.fillStyle='#444'; ctx.font='12px monospace'; ctx.fillText('No transactions yet.',bx+12,cy); }
+  for(const e of player.log){ if(cy>by+bh-24) break; ctx.fillStyle=e.profit>0?'#88ee88':e.profit<0?'#ff8888':'#888'; ctx.font='11px monospace'; ctx.fillText(`Day ${e.day}: ${e.text}`,bx+12,cy); cy+=18; }
+  if(btn('Close [L]',bx+bw-100,by+6,88,22,'#221010','#441818')) overlay.log=false;
+}
+
+// ── WIN SCREEN ────────────────────────────────────────────────
+function drawWin(){
+  ctx.fillStyle='#060412'; ctx.fillRect(0,0,W,H);
+  for(let i=0;i<120;i++){ const sx=(i*137.5+menuT*.2)%W,sy=(i*97.3)%(H*.8); const a=.3+.7*Math.abs(Math.sin(i+menuT*.02)); ctx.fillStyle=`rgba(255,245,100,${a})`; ctx.fillRect(sx,sy,2,2); }
+  menuT++;
+  ctx.textAlign='center';
+  const g2=ctx.createLinearGradient(0,H*.2,0,H*.45);
+  g2.addColorStop(0,'#fff8cc'); g2.addColorStop(.5,'#daa520'); g2.addColorStop(1,'#8a6010');
+  ctx.font='bold 56px monospace'; ctx.fillStyle=g2; ctx.fillText('YOU DID IT!',W/2,H*.3);
+  ctx.fillStyle='#c8b888'; ctx.font='20px monospace'; ctx.fillText(`You earned ${player.gold}g — a wealthy merchant!`,W/2,H*.42);
+  ctx.fillStyle='#8a9878'; ctx.font='14px monospace';
+  ctx.fillText(`Days: ${player.day}  ·  Trades: ${player.tradesCount}  ·  Revenue: ${player.totalEarned}g`,W/2,H*.52);
+  if(Math.sin(menuT*.05)>0){ ctx.fillStyle='#daa520'; ctx.font='bold 18px monospace'; ctx.fillText('Click to play again',W/2,H*.72); }
+  ctx.textAlign='left';
+  if(mouse.clicked) location.reload();
+}
+
+// ── KEY HANDLING ──────────────────────────────────────────────
+function handleKeys(){
+  if(kjp['i']&&gs!==GS.MENU&&gs!==GS.WIN){ overlay.inv=!overlay.inv; overlay.log=false; }
+  if(kjp['l']&&gs!==GS.MENU&&gs!==GS.WIN){ overlay.log=!overlay.log; overlay.inv=false; }
+  if(kjp['escape']){
+    overlay.inv=false; overlay.log=false;
+    if(gs===GS.MARKET){ mkt.selGood=null; gs=GS.TOWN; }
+    else if(gs===GS.TOWN) gs=GS.MAP;
+    else if(gs===GS.SHIP_HOLD) gs=GS.TOWN;
+    else if(gs===GS.SHIPYARD) gs=GS.TOWN;
+  }
+}
+
+// ── GAME LOOP ─────────────────────────────────────────────────
+let last=0;
+function loop(ts){
+  const dt=Math.min(ts-last,100); last=ts;
+  handleKeys(); ctx.clearRect(0,0,W,H);
+  switch(gs){
+    case GS.MENU:      drawMenu();      break;
+    case GS.MAP:       drawMap();       break;
+    case GS.TOWN:      drawTown();      break;
+    case GS.MARKET:    drawMarket();    break;
+    case GS.TRAVEL:    drawTravel(dt);  break;
+    case GS.EVENT:     drawEvent();     break;
+    case GS.WIN:       drawWin();       break;
+    case GS.SHIP_HOLD: drawShipHold();  break;
+    case GS.SHIPYARD:  drawShipyard();  break;
+  }
+  if(overlay.inv&&gs!==GS.MENU&&gs!==GS.WIN) drawInventoryOverlay();
+  if(overlay.log&&gs!==GS.MENU&&gs!==GS.WIN) drawLogOverlay();
+  updateFloats(dt);
+  if(gs===GS.MAP||gs===GS.TOWN) drawFloats();
+  mouse.clicked=false;
+  Object.keys(kjp).forEach(k=>delete kjp[k]);
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(ts=>{ last=ts; requestAnimationFrame(loop); });
+</script>
+</body>
+</html>
